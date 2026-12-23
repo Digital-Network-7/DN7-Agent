@@ -10,7 +10,7 @@ DN7 Agent is an optional Rust program for Linux devices on private networks. Onc
 
 ## Current scope
 
-The [coordinator](src/coordinator.rs) handles enrollment and routing decisions in memory. The [Agent V1 client](src/protocol.rs) encodes enrollment, registration and heartbeat requests and validates replies from Server. Authenticated network transport, secure credential provisioning, Relay sessions and SSH access still require integration.
+The [coordinator](src/coordinator.rs) handles enrollment and routing decisions in memory. The [Agent V1 client](src/protocol.rs) encodes enrollment, registration and heartbeat requests and validates replies from Server. The separate [loopback integration client](tools/local/README.md) pairs with a local DN7 Server, registers over mutual TLS and receives live revocations. Production credential delivery, Relay assignments on the wire, remote shells and file transfer still require integration.
 
 ## Agent V1
 
@@ -57,9 +57,9 @@ Use the local cache for repeatable checks.
 
 ```sh
 sh scripts/core.sh check
-cargo check --all-targets --frozen
-cargo test --frozen
-cargo clippy --all-targets --frozen -- -D warnings
+cargo check --workspace --all-targets --frozen
+cargo test --workspace --frozen
+cargo clippy --workspace --all-targets --frozen -- -D warnings
 ```
 
 ## Connection lifecycle

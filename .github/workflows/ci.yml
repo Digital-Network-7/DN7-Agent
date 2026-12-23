@@ -46,5 +46,7 @@ jobs:
       - name: Lint
         if: matrix.toolchain == 'pinned'
         run: cargo clippy --workspace --all-targets --frozen -- -D warnings
+      - name: Build isolated loopback client and temporary credential issuer
+        run: cargo build --frozen -p dn7-agent-local --bins --examples
       - run: cargo test --workspace --frozen
       - run: cargo doc --workspace --no-deps --frozen

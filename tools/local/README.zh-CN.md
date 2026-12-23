@@ -1,0 +1,45 @@
+# Agent 和 Server 本机联调
+
+[English](README.md) · **简体中文** · [Agent](../../README.zh-CN.md)
+
+独立 Unix 测试客户端仅向 `127.0.0.1:18444` 主动建立两条 TLS 1.3 WebSocket 连接。程序在前台运行，不监听任何端口。支持持有人确认配对、设备注册、可选 Linux 指标和主动撤销。Relay 分配、远程终端、文件传输和正式凭据交付仍待后续开发。
+
+## 双进程验收
+
+使用支持 `--agent-dir` 和 [Agent V1 契约](https://github.com/Digital-Network-7/DN7-Core/tree/b3310a670f03ea0d3e3880190c32f097838a3177526867d751cb9a85af41bfd3/contracts/agent/v1)的本机 DN7 Server。先[准备 Agent 依赖](../../README.zh-CN.md#构建和测试)，再从 Agent 仓库根目录运行。
+
+```sh
+cargo build --frozen -p dn7-agent-local --bins --examples
+cargo test --workspace --frozen
+python3 -B tools/local/lab/e2e.py --server ../DN7-Server/target/debug/dn7-server
+```
+
+[Python 3.9 及以上版本测试脚本](lab/e2e.py)要求 18444 和一个随机回环 HTTP 端口可用。脚本启动独立 Server，创建临时数据库和两个测试账户，通过私有管道读取配对信息。它在确认前核对完整配对 ID 与设备名，验证另一账户无法确认、同一确认无法重放、设备凭独立证书注册，随后等待 30 秒真实心跳。脚本还检查跨账户拒撤、持有人主动撤销、设备重启被拒。结束后仅关闭自己创建的进程并清理独立临时目录。Linux 上还检查实际指标是否出现在持有人设备列表中。
+
+[Rust 传输测试](src/tests.rs)使用临时回环端口与独立生成的临时证书，覆盖 Server 的确认和在线状态机、重试策略、证书隔离、异常帧与本机文件保护。工作区常规 CI 不依赖 DN7 Server 二进制。
+
+## 手动联调
+
+在私有临时目录内指定一个新路径。示例假设两个仓库位于同一父目录，持有人页面来源为 `http://localhost:5173`。分别使用两个终端运行 Server 和 Agent，确保 `LAB` 取值相同。
+
+```sh
+LAB="$(mktemp -d)"
+target/debug/examples/provision "$LAB/fixture"
+mkdir -m 700 "$LAB/data"
+../DN7-Server/target/debug/dn7-server --data-dir "$LAB/data" \
+  --origin http://localhost:5173 --listen 127.0.0.1:18700 \
+  --agent-dir "$LAB/fixture/server"
+```
+
+```sh
+target/debug/dn7-agent-local pair "$LAB/fixture/agent" "测试 Linux 设备"
+target/debug/dn7-agent-local run "$LAB/fixture/agent"
+```
+
+1. [临时配置生成器](examples/provision.rs)只接受新目录。可追加 `--second` 生成独立的 `agent2/` 供替换测试。各角色私钥只保留在各自目录，临时 CA 私钥只存在于生成器进程。配置六小时后失效。
+2. 配对信息默认只在当前操作终端显示，包括设备名、完整配对 ID、短码与到期时间。登录后先核对完整设备名与 ID 再确认，禁止将短码复制到日志。`--operator-pipe` 仅供隔离测试脚本使用。Server 需要将两份客户端证书关联到同一条预登记安装记录。
+3. 确认后，客户端以原子方式新建私有绑定元数据，不持久化短码和账户凭据。若确认结果不明，先核对持有人设备列表。已有绑定不能被静默覆盖。
+4. 每次启动先向 Server 注册。默认心跳不发送采样数据，Linux 上可为 `run` 追加 `--metrics`。本机传输支持 1 至 300 秒的心跳间隔。遇临时断连按退避策略重试，遵守 Server 繁忙等待下限，收到终止拒绝即停止。当前连接收到匹配的撤销事件后写入退役标记，阻止旧安装再次启动。
+5. 使用 Ctrl+C 停止。临时目录包含私钥和测试数据库，务必保密。每次新测试都应生成独立材料。
+
+本机目录仅用于临时联调。目录和文件归当前用户所有，权限分别为 0700 与 0600。普通文件必须只有一个链接。禁止在真实设备上复用测试 CA 或证书。

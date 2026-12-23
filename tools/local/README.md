@@ -1,0 +1,45 @@
+# Agent and Server loopback integration
+
+**English** · [简体中文](README.zh-CN.md) · [Agent](../../README.md)
+
+This separate Unix test client opens two outbound TLS 1.3 WebSocket routes to `127.0.0.1:18444`. It runs in the foreground and listens on no ports. It supports owner-confirmed enrollment, device registration, optional Linux measurements and live revocation. Relay assignment, remote shells, file transfer and production credential delivery remain outside this tool.
+
+## Verify both processes
+
+Use a local build of DN7 Server that supports `--agent-dir` and the [Agent V1 contract](https://github.com/Digital-Network-7/DN7-Core/tree/b3310a670f03ea0d3e3880190c32f097838a3177526867d751cb9a85af41bfd3/contracts/agent/v1). Prepare the [Agent dependencies](../../README.md#build-and-test) first. Run from the Agent repository root.
+
+```sh
+cargo build --frozen -p dn7-agent-local --bins --examples
+cargo test --workspace --frozen
+python3 -B tools/local/lab/e2e.py --server ../DN7-Server/target/debug/dn7-server
+```
+
+The [Python 3.9+ test](lab/e2e.py) needs an unused port 18444 and an ephemeral local HTTP port. It starts a separate Server with a temporary database, creates two disposable accounts and sends the operator comparison through a private pipe. It checks the full pairing ID and name before approval, denies confirmation by a different account, rejects replay, registers with a separate device certificate and waits one real 30-second heartbeat. It verifies the other account cannot revoke the installation, then tests owner revocation and a blocked device restart. It stops its own processes and removes only its temporary directory. On Linux it also expects the reported metrics to appear in the authenticated inventory.
+
+The [Rust transport tests](src/tests.rs) use ephemeral loopback ports and independently generated credentials. They exercise Server approval and presence state machines, connection loss policy, certificate separation, malformed frames and local file protection. The ordinary workspace CI runs these tests without requiring DN7 Server.
+
+## Manual integration
+
+Use a new path in a private temporary directory. The example below assumes the two repositories are siblings and the owner interface is served from `http://localhost:5173`. Run the Server and Agent commands in separate terminals with the same value of `LAB`.
+
+```sh
+LAB="$(mktemp -d)"
+target/debug/examples/provision "$LAB/fixture"
+mkdir -m 700 "$LAB/data"
+../DN7-Server/target/debug/dn7-server --data-dir "$LAB/data" \
+  --origin http://localhost:5173 --listen 127.0.0.1:18700 \
+  --agent-dir "$LAB/fixture/server"
+```
+
+```sh
+target/debug/dn7-agent-local pair "$LAB/fixture/agent" "Test Linux host"
+target/debug/dn7-agent-local run "$LAB/fixture/agent"
+```
+
+1. The [provisioning example](examples/provision.rs) requires a new directory. Add `--second` to generate an independent `agent2/` for replacement tests. Keys remain in their role directories. The temporary CA key exists only in the issuing process. The lab configuration expires after six hours.
+2. Pairing displays the name, full pairing ID, short code and deadline only on an operator terminal. Compare the full name and ID in the authenticated owner preview. Never paste codes into logs. The `--operator-pipe` option is for the isolated test harness only. The Server must bind the two client certificates to the same pre-provisioned installation.
+3. On confirmation, the client atomically creates private binding metadata. It never saves the short code or an account credential. On an uncertain result, check the owner inventory before trying again. A device with an existing binding cannot be silently replaced.
+4. The foreground client starts with registration on each boot. Add `--metrics` to `run` on Linux to include observations. By default, heartbeats omit measurements. The local transport accepts heartbeat periods from 1 to 300 seconds. It retries transient outages with backoff, honors Server busy intervals and stops on a terminal refusal. A matching live revocation writes a retirement marker and prevents reopening this installation.
+5. Stop with Ctrl+C. Keep the temporary directory private until the local exercise is over. It contains private keys and an account database. Provision fresh material for each new exercise.
+
+Only temporary role credentials belong here. The private directories must be owned by the current user with mode 0700. Regular files must have mode 0600 and a single link. Never reuse a test CA or certificate on a real host.

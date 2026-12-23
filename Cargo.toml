@@ -8,6 +8,8 @@ rust-version = "1.96"
 publish = false
 
 [workspace]
+members = ["tools/local"]
+default-members = ["."]
 exclude = [".deps/DN7-Core-agent-v1"]
 resolver = "3"
 
