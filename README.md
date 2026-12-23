@@ -12,6 +12,28 @@ DN7 Agent is an optional Rust program for Linux devices on private networks. Onc
 
 The [coordinator](src/coordinator.rs) handles device enrollment and routing decisions in memory. It has no network adapter, credential store or forwarding service. Pairing, authenticated Server and Relay transports, session authorization and SSH access still require integration.
 
+## Local host check
+
+On Linux, run the inspection command after [preparing the dependencies](#build-and-test).
+
+```sh
+cargo run --frozen --release -- inspect
+```
+
+It reads two snapshots about one second apart and writes a single JSON object to standard output. It requires read access to procfs and the root filesystem. No account, root privilege, daemon or network connection is required. Other operating systems return an unsupported-host error.
+
+| Field | Measurement |
+| --- | --- |
+| `elapsed_ms` | Actual elapsed whole milliseconds from the monotonic clock |
+| `cpu_busy_bp` | Aggregate CPU use in basis points. 10,000 means 100%. Idle and I/O wait count as non-busy. Guest ticks are counted once |
+| `memory` | Total and available RAM from `MemTotal` and `MemAvailable` |
+| `root_filesystem` | Total, used and unprivileged available bytes on `/`. Reserved free blocks explain any difference |
+| `network` | Cumulative bytes and observed bits per second across interfaces other than `lo`. Virtual interfaces can count the same traffic more than once |
+
+Byte totals and bit rates are decimal strings. Changes in interface membership or decreases in counters omit the affected rates. Missing CPU ticks omit CPU use. An unreadable or malformed source fails the sample without printing raw input. This diagnostic output excludes interface names, carries no credentials and is unsuitable for account billing.
+
+The [fixture suite](tests/metrics.rs) covers resets, clock boundaries, input size limits and overflow. The [Linux CLI test](tests/cli.rs) separately exercises the host's actual procfs and root filesystem.
+
 ## Build and test
 
 Use Git with SHA-256 repository support and [rustup](https://rustup.rs/). The development toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml). Rust 1.96.0 is the minimum supported version.

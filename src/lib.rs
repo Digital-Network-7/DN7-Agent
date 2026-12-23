@@ -2,3 +2,4 @@
 //!
 //! This module consumes authenticated events and never opens a socket.
 pub mod coordinator;
+pub mod metrics;
