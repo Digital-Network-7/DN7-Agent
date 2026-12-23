@@ -197,3 +197,66 @@ fn proc_sources_and_root_usage_are_bounded() {
         Some(Error::Invalid)
     );
 }
+
+#[test]
+fn measurements_cross_the_real_protocol_and_stay_local_when_reporting_is_disabled() {
+    use dn7_agent::{coordinator::Binding, protocol::Client};
+    use dn7_protocol::agent::v1::{self as wire, Body, Direction::*, Message};
+    use std::num::NonZeroU32;
+    use uuid::Uuid;
+    let t = Instant::now();
+    let first = sample(t, CPU, &[("eth-personal", 10, 1)]);
+    let second = sample(t + Duration::from_secs(30), CPU, &[("eth-personal", 20, 2)]);
+    let report = second.since(&first).unwrap();
+    assert!(report.cpu_busy_bp.is_none());
+    for enabled in [false, true] {
+        let binding = Binding {
+            device: Uuid::new_v4().try_into().unwrap(),
+            agent: Uuid::new_v4().try_into().unwrap(),
+        };
+        let mut client = Client::new(binding, enabled, t);
+        let (h, bytes) = client.register(t).unwrap();
+        let msg = wire::decode(ControlRequest, &bytes).unwrap();
+        let Body::Register(reg) = msg.body else {
+            panic!()
+        };
+        assert_eq!(reg.supports_metrics, enabled);
+        let value = wire::Registered {
+            control: wire::Control {
+                binding: reg.binding,
+                boot_id: reg.boot_id,
+                control_id: Uuid::new_v4().to_string().parse().unwrap(),
+            },
+            heartbeat_ms: NonZeroU32::new(30_000).unwrap(),
+        };
+        let mut peer = wire::Presence::start(reg.binding, &reg, value, Duration::ZERO).unwrap();
+        let ack = Message {
+            request_id: msg.request_id,
+            body: Body::Registered(value),
+        };
+        client
+            .receive(h, &wire::encode(ControlReply, &ack).unwrap(), t)
+            .unwrap();
+        let period = Duration::from_secs(30);
+        let bytes = client.heartbeat(h, Some(report), t + period).unwrap();
+        assert!(
+            !std::str::from_utf8(&bytes)
+                .unwrap()
+                .contains("eth-personal")
+        );
+        let msg = wire::decode(ControlRequest, &bytes).unwrap();
+        let Body::Heartbeat(ping) = msg.body else {
+            panic!()
+        };
+        peer.accept(&ping, period).unwrap();
+        if enabled {
+            assert_eq!(
+                serde_json::to_value(ping.metrics.unwrap()).unwrap(),
+                serde_json::to_value(report).unwrap()
+            );
+        } else {
+            assert!(ping.metrics.is_none());
+            assert!(!std::str::from_utf8(&bytes).unwrap().contains("metrics"));
+        }
+    }
+}

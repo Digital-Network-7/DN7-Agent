@@ -10,7 +10,15 @@ DN7 Agent is an optional Rust program for Linux devices on private networks. Onc
 
 ## Current scope
 
-The [coordinator](src/coordinator.rs) handles device enrollment and routing decisions in memory. It has no network adapter, credential store or forwarding service. Pairing, authenticated Server and Relay transports, session authorization and SSH access still require integration.
+The [coordinator](src/coordinator.rs) handles enrollment and routing decisions in memory. The [Agent V1 client](src/protocol.rs) encodes enrollment, registration and heartbeat requests and validates replies from Server. Authenticated network transport, secure credential provisioning, Relay sessions and SSH access still require integration.
+
+## Agent V1
+
+1. Start [enrollment](src/protocol/enrollment.rs) on one authenticated Server connection. Show the owner the full device name, pairing ID and short code. The code requests a preview. Only an explicit owner confirmation can produce the matching binding. Expiration uses both a monotonic limit and the Server timestamp.
+2. Authenticate a separate installation credential before sending a [registration](src/protocol/control.rs). Keep one local handle per connection. A delayed message cannot update a later connection. A busy reply sets a minimum retry delay. Other refusals and revocation stop automatic retries.
+3. Send at most one outstanding heartbeat. Omit host metrics when disabled or unavailable. Only a matching receipt extends liveness. Heartbeats provide no authority to connect to a Relay.
+
+[Enrollment tests](tests/enrollment.rs) use the upstream [Core fixtures](https://github.com/Digital-Network-7/DN7-Core/tree/b3310a670f03ea0d3e3880190c32f097838a3177526867d751cb9a85af41bfd3/contracts/agent/v1). [Control tests](tests/control.rs) run the actual Agent and Server protocol state machines against each other in memory.
 
 ## Local host check
 
@@ -38,7 +46,7 @@ The [fixture suite](tests/metrics.rs) covers resets, clock boundaries, input siz
 
 Use Git with SHA-256 repository support and [rustup](https://rustup.rs/). The development toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml). Rust 1.96.0 is the minimum supported version.
 
-Run these commands once from the repository root with network access. The [Core lock](core.lock) pins DN7 Core by its annotated tag and full commit identifier. The [build script](build.rs) verifies this checkout locally on subsequent changes.
+Run these commands once from the repository root with network access. The [Core lock](core.lock) pins the original annotated terminal tag and the exact Agent V1 revision. A separate checkout under `.deps/DN7-Core-agent-v1` preserves earlier checkouts. The [build script](build.rs) verifies local history, unchanged terminal V1 contracts and a clean tree.
 
 ```sh
 sh scripts/core.sh prepare
@@ -61,7 +69,7 @@ cargo clippy --all-targets --frozen -- -D warnings
 3. Use the assignment for this installation, boot, control connection and route generation. A standby permit can start one connection. Both Relay and Server must confirm it before the route is ready.
 4. An authenticated heartbeat keeps Server presence alive. Renew the assignment separately before expiry. Drain, loss of either link and revocation stop new work. Each session still needs its own authorization and SSH authentication.
 
-[Lifecycle tests](tests/coordinator.rs) exercise reordered callbacks, renewal deadlines, restart, failover and revocation on a deterministic clock. Network adapters must enforce peer identity and credential expiry before delivering events. They must close invalidated sockets, wake by the next deadline and recheck eligibility before I/O. The current policy uses a 10 second response window, 90 seconds of control inactivity and a refresh request halfway through the route lifetime.
+[Lifecycle tests](tests/coordinator.rs) exercise reordered callbacks, renewal deadlines, restart, failover and revocation on a deterministic clock. Network adapters must enforce peer identity and credential expiry before delivering events. They must close invalidated sockets, wake by the next deadline and recheck eligibility before I/O. The current policy uses a 10 second response window, three missed Server intervals (normally 90 seconds) and a refresh request halfway through the route lifetime.
 
 ## Related projects
 

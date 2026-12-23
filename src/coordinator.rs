@@ -11,12 +11,15 @@ mod timers;
 pub use model::*;
 
 use dn7_types::Milliseconds;
-use std::time::{Duration, Instant};
+use std::{
+    num::NonZeroU32,
+    time::{Duration, Instant},
+};
 use thiserror::Error;
 use uuid::Uuid;
 
 const RESPONSE_LIMIT: Duration = Duration::from_secs(10);
-const CONTROL_IDLE: Duration = Duration::from_secs(90);
+const DEFAULT_PERIOD: NonZeroU32 = NonZeroU32::new(30_000).unwrap();
 const STABLE_CONTROL: Duration = Duration::from_secs(30);
 
 /// A rejection never selects another Relay or recovers a historical route.
@@ -65,6 +68,7 @@ enum Server {
     Online {
         link: Control,
         since: Instant,
+        idle: Duration,
         until: Instant,
     },
 }
@@ -194,7 +198,20 @@ impl Agent {
         id: ControlId,
         now: Instant,
     ) -> Result<Control> {
+        self.registered_with_period(attempt, id, DEFAULT_PERIOD, now)
+    }
+
+    /// Use the authenticated Server interval. Three missed heartbeats end
+    /// this control incarnation, without affecting the next registration.
+    pub fn registered_with_period(
+        &mut self,
+        attempt: Registration,
+        id: ControlId,
+        heartbeat_ms: NonZeroU32,
+        now: Instant,
+    ) -> Result<Control> {
         self.advance(now)?;
+        let idle = Duration::from_millis(u64::from(heartbeat_ms.get()) * 3);
         if !matches!(self.server, Server::Connecting { attempt: expected, .. } if expected == attempt)
         {
             return Err(Rejection::Stale);
@@ -206,7 +223,8 @@ impl Agent {
         self.server = Server::Online {
             link,
             since: now,
-            until: now + CONTROL_IDLE,
+            idle,
+            until: now + idle,
         };
         self.unavailable = false;
         Ok(link)
@@ -233,8 +251,8 @@ impl Agent {
     pub fn heartbeat(&mut self, control: Control, now: Instant) -> Result<()> {
         self.advance(now)?;
         self.authorize(control)?;
-        if let Server::Online { until, .. } = &mut self.server {
-            *until = now + CONTROL_IDLE;
+        if let Server::Online { until, idle, .. } = &mut self.server {
+            *until = now + *idle;
         }
         Ok(())
     }

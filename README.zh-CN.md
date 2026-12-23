@@ -10,7 +10,15 @@ DN7 Agent 是可选的 Rust 设备代理，面向内网中的 Linux 设备。网
 
 ## 当前范围
 
-[协调器](src/coordinator.rs)在内存中管理配对状态和路由有效性。尚未接入网络传输、凭据存储或转发服务。真实配对、Server 和 Relay 双向身份验证、会话授权及 SSH 接入仍待联调。
+[协调器](src/coordinator.rs)在内存中管理配对状态和路由有效性。[Agent V1 客户端](src/protocol.rs)负责编码配对、注册、心跳及验证 Server 回执。网络传输、凭据安全交付、Relay 会话和 SSH 接入仍待联调。
+
+## Agent V1
+
+1. 在同一条已验证 Server 身份的连接上[开始配对](src/protocol/enrollment.rs)。向持有人展示完整设备名、配对 ID 和短码。短码仅用于预览，持有人明确确认后才可接收匹配的绑定结果。采用单调时钟和 Server 到期时间双重限制有效期。
+2. 使用独立安装凭据认证后[请求注册](src/protocol/control.rs)。每条连接有独立句柄，旧消息不能改变新连接状态。繁忙回执设置重试等待下限，其他拒绝或主动撤销会停止自动重试。
+3. 同一时刻只允许一条未确认心跳，采样关闭或不可用时省略指标。仅匹配的回执可延长在线状态。心跳不授予连接 Relay 的权限。
+
+[配对测试](tests/enrollment.rs)复用上游 [Core 样例](https://github.com/Digital-Network-7/DN7-Core/tree/b3310a670f03ea0d3e3880190c32f097838a3177526867d751cb9a85af41bfd3/contracts/agent/v1)。[控制测试](tests/control.rs)在内存中让 Agent 和 Server 的协议状态机直接互通。
 
 ## 本机采样
 
@@ -38,7 +46,7 @@ cargo run --frozen --release -- inspect
 
 需要支持 SHA-256 仓库的 Git 和 [rustup](https://rustup.rs/)。[rust-toolchain.toml](rust-toolchain.toml) 固定开发工具链，最低支持 Rust 1.96.0。
 
-首次在仓库根目录联网执行以下命令。[Core 锁文件](core.lock)固定 DN7 Core 的标注标签与完整提交号。后续检查到目录或锁文件变化时，[构建脚本](build.rs)会在本地核验这份检出。
+首次在仓库根目录联网执行以下命令。[Core 锁文件](core.lock)固定原终端标注标签和 Agent V1 的精确提交。`.deps/DN7-Core-agent-v1` 使用独立检出，保留原有目录。[构建脚本](build.rs)在本地核验提交历史、终端 V1 契约未变以及工作树干净。
 
 ```sh
 sh scripts/core.sh prepare
@@ -61,7 +69,7 @@ cargo clippy --all-targets --frozen -- -D warnings
 3. 分配必须对应本次安装、启动、控制连接与路由代次。待命凭证仅允许发起一次连接，Relay 和 Server 均确认后才可将路由标记为就绪。
 4. 认证心跳仅维持 Server 在线状态，分配须单独在到期前刷新。排空、任一链路失联或撤销授权时，停止接收新任务。每个会话还需独立授权和 SSH 身份验证。
 
-[生命周期测试](tests/coordinator.rs)使用可控时钟覆盖消息乱序、续期截止、重启、改派和撤销。网络适配器必须在提交事件前核验对端身份和凭据期限，关闭失效连接，按下个截止时间唤醒，并在 I/O 前复核资格。当前响应超时为 10 秒，控制连接空闲上限 90 秒，分配有效期过半即请求刷新。
+[生命周期测试](tests/coordinator.rs)使用可控时钟覆盖消息乱序、续期截止、重启、改派和撤销。网络适配器必须在提交事件前核验对端身份和凭据期限，关闭失效连接，按下个截止时间唤醒，并在 I/O 前复核资格。当前响应超时为 10 秒，连续三个心跳周期无回执即离线（通常为 90 秒），分配有效期过半即请求刷新。
 
 ## 相关项目
 
