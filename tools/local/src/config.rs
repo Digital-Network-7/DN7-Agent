@@ -1,20 +1,30 @@
-use super::{Error, Result, transport::Role};
-use dn7_agent::coordinator::Binding;
+use super::{
+    Error, Result,
+    transport::{Endpoint, Role},
+    validity::{Lifetime, Purpose, RoleSet},
+};
+use dn7_agent::{coordinator::Binding, protocol::PinnedRelay};
 use dn7_protocol::agent::v1 as wire;
-use dn7_types::RequestId;
+use dn7_protocol::route::v1::{InstanceId, PeerId};
+use dn7_types::{RelayId, RequestId};
 use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags};
 use rustls::{
     ClientConfig, RootCertStore,
-    pki_types::{CertificateDer, PrivatePkcs8KeyDer},
+    pki_types::{CertificateDer, PrivatePkcs8KeyDer, UnixTime},
+    server::WebPkiClientVerifier,
 };
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Serialize,
+    de::{self, DeserializeOwned},
+};
 use std::{
     fs::File,
     io::{Read, Write},
+    net::SocketAddrV4,
     os::unix::fs::MetadataExt,
     path::Path,
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -34,18 +44,66 @@ struct Config {
     expires_unix_s: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouteConfig {
+    relay_id: RelayId,
+    instance_id: InstanceId,
+    peer_id: PeerId,
+    standby: String,
+}
+
+pub(super) struct Identity {
+    pub config: Arc<ClientConfig>,
+    pub valid: Lifetime,
+}
+
+pub(super) struct Standby {
+    pub pins: PinnedRelay,
+    pub endpoint: Endpoint,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stored {
     installation_id: RequestId,
+    #[serde(deserialize_with = "binding_object")]
     binding: wire::Binding,
+}
+
+// Explicitly require maps. Serde otherwise also accepts positional arrays
+// for structs, including nested device bindings.
+fn object<T: DeserializeOwned>(raw: &[u8]) -> Result<T> {
+    if !raw.trim_ascii_start().starts_with(b"{") {
+        return Err(Error::Configuration);
+    }
+    serde_json::from_slice(raw).map_err(|_| Error::Configuration)
+}
+
+fn binding_object<'de, D: de::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<wire::Binding, D::Error> {
+    struct BindingMap;
+    impl<'de> de::Visitor<'de> for BindingMap {
+        type Value = wire::Binding;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("device binding object")
+        }
+        fn visit_map<M: de::MapAccess<'de>>(
+            self,
+            map: M,
+        ) -> std::result::Result<Self::Value, M::Error> {
+            wire::Binding::deserialize(de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    d.deserialize_map(BindingMap)
 }
 
 pub(super) struct Local {
     dir: File,
     _lock: File,
     installation: RequestId,
-    pub deadline: Instant,
+    pub valid: Lifetime,
 }
 
 fn owned(file: &File, directory: bool) -> Result<()> {
@@ -99,32 +157,33 @@ impl Local {
             .map_err(|_| Error::Configuration)?
             .into();
         owned(&dir, true)?;
-        for forbidden in ["server.key", "agent.json", "agent-ca.key"] {
+        for forbidden in [
+            "server.key",
+            "agent.json",
+            "agent-ca.key",
+            "instance.key",
+            "standby.key",
+            "standby-ca.key",
+            "control-ca.key",
+        ] {
             if exists(&dir, forbidden)? {
                 return Err(Error::Configuration);
             }
         }
         let lock = open_file(&dir, "local.json")?;
         lock.try_lock().map_err(|_| Error::InUse)?;
-        let config: Config =
-            serde_json::from_slice(&bytes(&lock)?).map_err(|_| Error::Configuration)?;
+        let config: Config = object(&bytes(&lock)?)?;
         if exists(&dir, RETIRED)? {
             return Err(Error::Revoked);
         }
         if exists(&dir, BINDING)? != (role == Role::Control) {
             return Err(Error::State);
         }
-        let now = Instant::now();
-        let remaining = SystemTime::UNIX_EPOCH
+        let end = SystemTime::UNIX_EPOCH
             .checked_add(Duration::from_secs(config.expires_unix_s))
-            .ok_or(Error::Configuration)?
-            .duration_since(SystemTime::now())
-            .map_err(|_| Error::Timeout)?;
-        if remaining.is_zero() || remaining > Duration::from_secs(6 * 3600) {
-            return Err(Error::Configuration);
-        }
+            .ok_or(Error::Configuration)?;
         Ok(Self {
-            deadline: now + remaining,
+            valid: Lifetime::local(end)?,
             dir,
             _lock: lock,
             installation: config.installation_id,
@@ -135,41 +194,93 @@ impl Local {
         bytes(&open_file(&self.dir, name)?)
     }
 
-    pub fn identity(&self, role: Role) -> Result<Arc<ClientConfig>> {
-        let mut roots = RootCertStore::empty();
-        roots
-            .add(CertificateDer::from(self.read("agent-ca.der")?))
-            .map_err(|_| Error::Configuration)?;
+    pub fn identity(&self, role: Role) -> Result<Identity> {
         let cert = self.read(&format!("{}.der", role.name()))?;
         let other = if role == Role::Control {
             "enrollment.der"
         } else {
             "control.der"
         };
-        if self.read(other)? == cert {
+        let root = self.read("agent-ca.der")?;
+        let mut roles = RoleSet::new(self.valid);
+        roles.include(&root, Purpose::Root)?;
+        roles.include(
+            &cert,
+            Purpose::Client(&format!("{}.{}", self.installation, role.name())),
+        )?;
+        roles.distinct(&self.read(other)?)?;
+        let key = Zeroizing::new(self.read(&format!("{}.key", role.name()))?);
+        Self::tls(root, cert, key, roles.valid)
+    }
+
+    pub fn standby(&self) -> Result<Standby> {
+        let route: RouteConfig = object(&self.read("routes.json")?)?;
+        let addr: SocketAddrV4 = route.standby.parse().map_err(|_| Error::Configuration)?;
+        if addr.to_string() != route.standby {
             return Err(Error::Configuration);
         }
-        let key = Zeroizing::new(self.read(&format!("{}.key", role.name()))?);
-        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let root = self.read("standby-ca.der")?;
+        let cert = self.read("peer.der")?;
+        let leaf = self.read("standby.der")?;
+        let key = Zeroizing::new(self.read("peer.key")?);
+        let mut roles = RoleSet::new(self.valid);
+        roles.include(&root, Purpose::Root)?;
+        roles.include(&cert, Purpose::Client(&format!("{}.peer", route.peer_id)))?;
+        roles.include(&leaf, Purpose::Server)?;
+        for name in ["agent-ca.der", "enrollment.der", "control.der"] {
+            roles.distinct(&self.read(name)?)?;
+        }
+        let identity = Self::tls(root, cert, key, roles.valid)?;
+        let endpoint = Endpoint::standby(addr, identity, leaf)?;
+        let pins = PinnedRelay {
+            relay_id: route.relay_id,
+            instance_id: route.instance_id,
+            peer_id: route.peer_id,
+            endpoint: addr,
+        };
+        Ok(Standby { pins, endpoint })
+    }
+
+    fn tls(
+        root: Vec<u8>,
+        cert: Vec<u8>,
+        key: Zeroizing<Vec<u8>>,
+        valid: Lifetime,
+    ) -> Result<Identity> {
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(CertificateDer::from(root))
+            .map_err(|_| Error::Configuration)?;
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let cert = CertificateDer::from(cert);
+        let verifier =
+            WebPkiClientVerifier::builder_with_provider(Arc::new(roots.clone()), provider.clone())
+                .build()
+                .map_err(|_| Error::Configuration)?;
+        verifier
+            .verify_client_cert(&cert, &[], UnixTime::now())
+            .map_err(|_| Error::Configuration)?;
         let signing = rustls::crypto::aws_lc_rs::sign::any_supported_type(
             &PrivatePkcs8KeyDer::from(key.as_slice()).into(),
         )
         .map_err(|_| Error::Configuration)?;
-        let identity = rustls::sign::CertifiedKey::new(vec![CertificateDer::from(cert)], signing);
+        let identity = rustls::sign::CertifiedKey::new(vec![cert], signing);
         identity.keys_match().map_err(|_| Error::Configuration)?;
-        let mut config = ClientConfig::builder_with_provider(Arc::new(provider))
+        let mut config = ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(|_| Error::Configuration)?
             .with_root_certificates(roots)
             .with_client_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(identity)));
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         config.resumption = rustls::client::Resumption::disabled();
-        Ok(Arc::new(config))
+        Ok(Identity {
+            config: Arc::new(config),
+            valid,
+        })
     }
 
     pub fn binding(&self) -> Result<Binding> {
-        let stored: Stored =
-            serde_json::from_slice(&self.read(BINDING)?).map_err(|_| Error::Configuration)?;
+        let stored: Stored = object(&self.read(BINDING)?)?;
         if stored.installation_id != self.installation {
             return Err(Error::Configuration);
         }

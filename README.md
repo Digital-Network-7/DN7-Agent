@@ -6,11 +6,11 @@
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-DN7 Agent is an optional Rust program for Linux devices on private networks. Once the network integration is ready, a paired device will be able to join a DN7 Relay without opening an inbound SSH port on the router.
+DN7 Agent is an optional Rust program for Linux devices on private networks. The loopback client can register with DN7 Server and wait on a specifically assigned DN7 Relay. It listens on no ports.
 
 ## Current scope
 
-The [coordinator](src/coordinator.rs) handles enrollment and routing decisions in memory. The [Agent V1 client](src/protocol.rs) encodes enrollment, registration and heartbeat requests and validates replies from Server. The separate [loopback integration client](tools/local/README.md) pairs with a local DN7 Server, registers over mutual TLS and receives live revocations. Production credential delivery, Relay assignments on the wire, remote shells and file transfer still require integration.
+The [coordinator](src/coordinator.rs) handles enrollment and routing decisions in memory. The [Agent V1 client](src/protocol.rs) encodes enrollment, registration and heartbeat requests and validates replies from Server. The separate [loopback integration client](tools/local/README.md) pairs with a local DN7 Server, registers over mutual TLS and receives live revocations. It also supports an explicitly enabled, separately authenticated standby connection. Production credential delivery, non-loopback operation, per-session authorization, remote shells and file transfer remain outside the current scope.
 
 ## Agent V1
 
@@ -19,6 +19,12 @@ The [coordinator](src/coordinator.rs) handles enrollment and routing decisions i
 3. Send at most one outstanding heartbeat. Omit host metrics when disabled or unavailable. Only a matching receipt extends liveness. Heartbeats provide no authority to connect to a Relay.
 
 [Enrollment tests](tests/enrollment.rs) use the upstream [Core fixtures](https://github.com/Digital-Network-7/DN7-Core/tree/b3310a670f03ea0d3e3880190c32f097838a3177526867d751cb9a85af41bfd3/contracts/agent/v1). [Control tests](tests/control.rs) run the actual Agent and Server protocol state machines against each other in memory.
+
+## Optional standby
+
+With [route V1](https://github.com/Digital-Network-7/DN7-Core/tree/da2a7755dfe41e9ff8b3ecaaab4f2d6018ce80e47526023ae3501bd47d46d83e/contracts/route/v1) enabled on both sides, the [Agent route client](src/protocol/control/routes.rs) requests a new assignment on its registered Server connection. It verifies the configured Relay, instance, peer and loopback address before a single outbound dial. A device can be online without a usable route. Only Server can mark it ready after both proofs. The standby link then exchanges only WebSocket control frames.
+
+[Deterministic tests](tests/routes.rs) cover stale generations, misbinding, expiry and simultaneous heartbeat and lease traffic. The [three-process exercise](tools/local/README.md#verify-standby) checks two real clients, independent renewals, selective revocation and loss of each service with disposable local material.
 
 ## Local host check
 
@@ -46,7 +52,7 @@ The [fixture suite](tests/metrics.rs) covers resets, clock boundaries, input siz
 
 Use Git with SHA-256 repository support and [rustup](https://rustup.rs/). The development toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml). Rust 1.96.0 is the minimum supported version.
 
-Run these commands once from the repository root with network access. The [Core lock](core.lock) pins the original annotated terminal tag and the exact Agent V1 revision. A separate checkout under `.deps/DN7-Core-agent-v1` preserves earlier checkouts. The [build script](build.rs) verifies local history, unchanged terminal V1 contracts and a clean tree.
+Run these commands once from the repository root with network access. The [Core lock](core.lock) pins the original annotated terminal tag and exact Agent and route V1 revisions. A separate checkout under `.deps/DN7-Core-route-v1` preserves earlier checkouts. The [build script](build.rs) verifies their ancestry, unchanged terminal and Agent contracts and a clean tree.
 
 ```sh
 sh scripts/core.sh prepare

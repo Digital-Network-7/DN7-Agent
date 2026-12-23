@@ -1,5 +1,7 @@
 use super::*;
+mod routes;
 use dn7_types::{Milliseconds, SequenceNumber};
+pub use routes::{ControlEvent, PinnedRelay, RouteAction, Routes, StandbyOpen};
 
 /// Accepted transitions. A refused or revoked link must be closed immediately.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -40,6 +42,7 @@ struct Channel {
     attempt: local::Registration,
     pending: Option<Message>,
     online: Option<Online>,
+    routed: bool,
 }
 
 /// One device process. A transient reconnect retains the boot identifier but
@@ -105,6 +108,7 @@ impl Client {
             attempt,
             pending: Some(message),
             online: None,
+            routed: false,
         });
         Ok((attempt, bytes))
     }
@@ -161,8 +165,17 @@ impl Client {
         raw: &[u8],
         now: Instant,
     ) -> Result<Event> {
-        let channel = self.current(attempt, now)?;
         let message = wire::decode(Direction::ControlReply, raw)?;
+        self.apply(attempt, message, now)
+    }
+
+    fn apply(
+        &mut self,
+        attempt: local::Registration,
+        message: Message,
+        now: Instant,
+    ) -> Result<Event> {
+        let channel = self.current(attempt, now)?;
         let online = channel.online;
         if let Body::Revoked(identity) = message.body {
             if online.is_none_or(|on| on.identity != identity) {
@@ -192,6 +205,7 @@ impl Client {
                 self.channel = Some(Channel {
                     attempt,
                     pending: None,
+                    routed: false,
                     online: Some(Online {
                         control,
                         identity: reply.control,
@@ -203,12 +217,8 @@ impl Client {
                 Ok(Event::Registered)
             }
             (Body::Received(_), Some(on)) => {
+                channel.pending = None;
                 self.agent.heartbeat(on.control, now)?;
-                self.channel = Some(Channel {
-                    attempt,
-                    pending: None,
-                    online,
-                });
                 Ok(Event::Received)
             }
             (Body::ControlError(failure), _) => {

@@ -8,7 +8,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/scripts" "$work/.deps"
 cp scripts/core.sh "$work/scripts/"
 cp core.lock "$work/"
-core=.deps/DN7-Core-agent-v1
+core=.deps/DN7-Core-route-v1
 cp -R "$core" "$work/.deps/"
 cd "$work"
 must_refuse() {
@@ -26,6 +26,13 @@ must_refuse "abbreviated commit"
 base=$(sed -n 's/^commit=//p' initial.lock)
 sed "s/^agent_commit=.*/agent_commit=$base/" initial.lock >core.lock
 must_refuse "baseline without Agent V1"
+sed 's/^route_commit=.*/route_commit=abc/' initial.lock >core.lock
+must_refuse "abbreviated route revision"
+agent=$(sed -n 's/^agent_commit=//p' initial.lock)
+sed "s/^route_commit=.*/route_commit=$agent/" initial.lock >core.lock
+must_refuse "Agent baseline without standby routes"
+sed 's/^route_protocol=.*/route_protocol=V2/' initial.lock >core.lock
+must_refuse "foreign protocol version"
 cp initial.lock core.lock
 git -C "$core" update-index --assume-unchanged README.md
 must_refuse "hidden changes"

@@ -6,7 +6,9 @@
 mod control;
 mod enrollment;
 
-pub use control::{Client, Event, Schedule};
+pub use control::{
+    Client, ControlEvent, Event, PinnedRelay, RouteAction, Routes, Schedule, StandbyOpen,
+};
 pub use enrollment::{AwaitingOwner, Enrollment};
 
 use crate::{coordinator as local, metrics::Report};
@@ -25,6 +27,9 @@ pub enum Error {
     /// Invalid wire representation, version or direction.
     #[error(transparent)]
     Codec(#[from] wire::CodecError),
+    /// Malformed or misdirected route frame.
+    #[error(transparent)]
+    Route(#[from] dn7_protocol::route::v1::Error),
     /// Transition rejected by the device coordinator.
     #[error(transparent)]
     Coordinator(#[from] local::Rejection),

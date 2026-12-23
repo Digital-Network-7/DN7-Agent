@@ -1,9 +1,10 @@
-//! A foreground client for the two isolated WSS routes on 127.0.0.1:18444.
-//! This crate never accepts inbound sockets or Relay assignments.
+//! Foreground loopback Agent with optional outbound mTLS standby.
+//! No inbound sockets, forwarding, terminal or file transport.
 mod config;
 mod driver;
-pub use driver::{Notice, pair, run};
+pub use driver::{Notice, pair, run, run_with_options};
 mod transport;
+mod validity;
 
 use thiserror::Error;
 
@@ -26,6 +27,9 @@ pub enum Error {
     /// The TLS handshake did not establish the configured identities.
     #[error("local Server identity or TLS handshake could not be verified")]
     Tls,
+    /// An absolute or monotonic credential bound was reached.
+    #[error("local identity expired or is not yet active")]
+    Credentials,
     /// A transient loopback connection problem.
     #[error("the local control connection ended")]
     Disconnected,

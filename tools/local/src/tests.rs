@@ -19,6 +19,7 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use uuid::Uuid;
 
 mod lab;
+mod routes;
 use lab::*;
 
 fn binding() -> wire::Binding {
@@ -190,7 +191,9 @@ async fn owner_approval_authentication_reporting_and_live_revocation() {
             let _ = socket.next().await;
         };
         let mut notices = Vec::new();
-        let client = monitor(&local, &endpoint, metrics, |notice| notices.push(notice));
+        let client = monitor(&local, &endpoint, metrics, None, |notice| {
+            notices.push(notice)
+        });
         let ((), result) = tokio::join!(peer, client);
         assert_eq!(result, Err(Error::Revoked));
         assert_eq!(
@@ -210,7 +213,7 @@ async fn owner_approval_authentication_reporting_and_live_revocation() {
 #[test]
 fn separate_roles_atomic_metadata_and_private_directories() {
     let f = Fixture::new();
-    assert!(issuer::provision(f.root(), false).is_err());
+    assert!(issuer::provision(f.root(), false, false).is_err());
     assert!(Local::open(&f.server(), Role::Enrollment).is_err());
     assert!(!f.server().join("control.key").exists());
     assert!(!f.server().join("enrollment.key").exists());
@@ -315,12 +318,12 @@ fn expired_or_unbounded_lab_material_is_refused_before_a_connection() {
     let f = Fixture::new();
     let path = f.agent().join("local.json");
     let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    for invalid in [0, u64::MAX] {
+    for (invalid, expected) in [(0, Error::Credentials), (u64::MAX, Error::Configuration)] {
         state["expires_unix_s"] = serde_json::json!(invalid);
         fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
-        assert!(matches!(
-            Local::open(&f.agent(), Role::Enrollment),
-            Err(Error::Timeout | Error::Configuration)
-        ));
+        assert_eq!(
+            Local::open(&f.agent(), Role::Enrollment).err(),
+            Some(expected)
+        );
     }
 }

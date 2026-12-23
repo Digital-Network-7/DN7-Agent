@@ -22,8 +22,11 @@ pub type Peer = WebSocketStream<TlsStream<TcpStream>>;
 pub struct Fixture(PathBuf);
 impl Fixture {
     pub fn new() -> Self {
+        Self::new_with_routes(false)
+    }
+    pub fn new_with_routes(routes: bool) -> Self {
         let base = std::env::temp_dir().join(format!("dn7-agent-lab-{}", Uuid::new_v4()));
-        issuer::provision(&base, true).unwrap();
+        issuer::provision(&base, true, routes).unwrap();
         Self(base)
     }
     pub fn root(&self) -> &Path {
@@ -42,12 +45,18 @@ impl Fixture {
         fs::read(self.server().join(format!("{id}.{}.der", role.name()))).unwrap()
     }
     pub fn tls(&self) -> TlsAcceptor {
+        Self::acceptor(&self.server(), "agent-ca.der", "server")
+    }
+
+    pub fn standby_tls(&self) -> TlsAcceptor {
+        Self::acceptor(&self.0.join("relay-routes"), "standby-ca.der", "standby")
+    }
+
+    fn acceptor(dir: &Path, root: &str, leaf: &str) -> TlsAcceptor {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let mut roots = RootCertStore::empty();
-        let read = |name: &str| fs::read(self.server().join(name)).unwrap();
-        roots
-            .add(CertificateDer::from(read("agent-ca.der")))
-            .unwrap();
+        let read = |name: &str| fs::read(dir.join(name)).unwrap();
+        roots.add(CertificateDer::from(read(root))).unwrap();
         let verifier =
             WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
                 .build()
@@ -57,8 +66,8 @@ impl Fixture {
             .unwrap()
             .with_client_cert_verifier(verifier)
             .with_single_cert(
-                vec![CertificateDer::from(read("server.der"))],
-                PrivatePkcs8KeyDer::from(read("server.key")).into(),
+                vec![CertificateDer::from(read(&format!("{leaf}.der")))],
+                PrivatePkcs8KeyDer::from(read(&format!("{leaf}.key"))).into(),
             )
             .unwrap();
         TlsAcceptor::from(Arc::new(config))

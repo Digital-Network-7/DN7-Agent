@@ -1,5 +1,5 @@
 //! Explicit foreground commands. No service registration or background launch.
-use dn7_agent_local::{Error, Notice, pair, run};
+use dn7_agent_local::{Error, Notice, pair, run_with_options};
 use dn7_protocol::agent::v1::Pending;
 use rustix::fs::{FileType, fstat};
 use std::{
@@ -12,9 +12,10 @@ use tokio::signal::unix::{SignalKind, signal};
 
 const HELP: &str = "Usage:
   dn7-agent-local pair AGENT_DIR DEVICE_NAME [--operator-pipe]
-  dn7-agent-local run AGENT_DIR [--metrics]
+  dn7-agent-local run AGENT_DIR [--metrics] [--routes]
 
-Connect only to the isolated Server on 127.0.0.1:18444.
+Contact the isolated Server at 127.0.0.1:18444 first.
+Use --routes only with a provisioned loopback standby. No SSH or forwarding.
 Use --operator-pipe only with a private pipe to a trusted local operator.";
 
 fn operator_output(pipe: bool) -> Result<(), Error> {
@@ -63,11 +64,20 @@ async fn command() -> Result<(), Error> {
             eprintln!("Owner-confirmed binding saved.");
             Ok(())
         }
-        [cmd, dir, flags @ ..] if cmd == "run" && (flags.is_empty() || flags == ["--metrics"]) => {
-            run(Path::new(dir), !flags.is_empty(), |notice| match notice {
+        [cmd, dir, flags @ ..] if cmd == "run" => {
+            let metrics = flags.iter().any(|f| f == "--metrics");
+            let routes = flags.iter().any(|f| f == "--routes");
+            if flags.len() != usize::from(metrics) + usize::from(routes) {
+                eprintln!("{HELP}");
+                return Err(Error::Configuration);
+            }
+            run_with_options(Path::new(dir), metrics, routes, |notice| match notice {
                 Notice::Registered => eprintln!("Registered."),
                 Notice::Received => eprintln!("Heartbeat acknowledged."),
                 Notice::Retrying => eprintln!("Waiting to retry Server."),
+                Notice::StandbyReady => eprintln!("Standby ready."),
+                Notice::StandbyRefreshed => eprintln!("Standby lease refreshed."),
+                Notice::StandbyUnavailable => eprintln!("Standby unavailable."),
             })
             .await
         }

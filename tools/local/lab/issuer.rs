@@ -69,7 +69,14 @@ fn issue(
     Ok(cert.der().to_vec())
 }
 
-pub fn provision(base: &Path, second: bool) -> Result<()> {
+fn authority(label: &str) -> Result<CertifiedIssuer<'static, KeyPair>> {
+    let mut p = params(label, false)?;
+    p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    p.key_usages.push(KeyUsagePurpose::KeyCertSign);
+    Ok(CertifiedIssuer::self_signed(p, KeyPair::generate()?)?)
+}
+
+pub fn provision(base: &Path, second: bool, routes: bool) -> Result<()> {
     let deadline = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)?
         .as_secs()
@@ -77,10 +84,8 @@ pub fn provision(base: &Path, second: bool) -> Result<()> {
     directory(base)?;
     let server = base.join("server");
     directory(&server)?;
-    let mut p = params("DN7 temporary Agent CA", false)?;
-    p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-    p.key_usages.push(KeyUsagePurpose::KeyCertSign);
-    let ca = CertifiedIssuer::self_signed(p, KeyPair::generate()?)?;
+    let ca = authority("DN7 temporary Agent CA")?;
+    let mut identities = Vec::new();
     write(&server, "agent-ca.der", ca.der())?;
     issue(&ca, &server, "server", None)?;
     let mut installations = Vec::new();
@@ -92,6 +97,7 @@ pub fn provision(base: &Path, second: bool) -> Result<()> {
         directory(&agent)?;
         let id = Uuid::new_v4();
         installations.push(id.to_string());
+        identities.push((agent.clone(), id));
         write(&agent, "agent-ca.der", ca.der())?;
         for role in ["enrollment", "control"] {
             let cert = issue(&ca, &agent, role, Some(id))?;
@@ -103,5 +109,63 @@ pub fn provision(base: &Path, second: bool) -> Result<()> {
     }
     let config = serde_json::json!({"listen":"127.0.0.1:18444","installations":installations});
     write(&server, "agent.json", &serde_json::to_vec(&config)?)?;
+    if routes {
+        provision_routes(base, &identities)?;
+    }
+    Ok(())
+}
+
+fn provision_routes(base: &Path, agents: &[(std::path::PathBuf, Uuid)]) -> Result<()> {
+    const CONTROL: &str = "127.0.0.1:18446";
+    const STANDBY: &str = "127.0.0.1:17446";
+    let server = base.join("server-routes");
+    let relay = base.join("relay-routes");
+    directory(&server)?;
+    directory(&relay)?;
+    let relay_id = Uuid::new_v4().to_string();
+    let instance = Uuid::new_v4();
+    let instance_id = instance.to_string();
+
+    let control = authority("DN7 temporary Relay control CA")?;
+    write(&server, "control-ca.der", control.der())?;
+    write(&relay, "control-ca.der", control.der())?;
+    let control_leaf = issue(&control, &server, "control", None)?;
+    write(&relay, "control.der", &control_leaf)?;
+    let cert = issue(&control, &relay, "instance", Some(instance))?;
+    write(&server, "instance.der", &cert)?;
+
+    let standby = authority("DN7 temporary standby CA")?;
+    write(&relay, "standby-ca.der", standby.der())?;
+    let cert = issue(&standby, &relay, "standby", None)?;
+    let mut bindings = Vec::new();
+    let mut peers = Vec::new();
+    for (agent, installation) in agents {
+        let peer = Uuid::new_v4();
+        let peer_id = peer.to_string();
+        let leaf = issue(&standby, agent, "peer", Some(peer))?;
+        let filename = format!("{peer}.der");
+        write(&relay, &filename, &leaf)?;
+        write(agent, "standby-ca.der", standby.der())?;
+        write(agent, "standby.der", &cert)?;
+        let config = serde_json::json!({
+            "relay_id": relay_id, "instance_id": instance_id,
+            "peer_id": peer_id, "standby": STANDBY,
+        });
+        write(agent, "routes.json", &serde_json::to_vec(&config)?)?;
+        bindings.push(
+            serde_json::json!({"installation_id":installation.to_string(),"peer_id":peer_id}),
+        );
+        peers.push(serde_json::json!({"peer_id":peer_id,"certificate":filename}));
+    }
+    let server_config = serde_json::json!({
+        "relay_id":relay_id, "instance_id":instance_id,
+        "standby":STANDBY, "control":CONTROL, "peers":bindings,
+    });
+    let relay_config = serde_json::json!({
+        "relay_id":relay_id, "instance_id":instance_id, "admin":"127.0.0.1:19092",
+        "standby":STANDBY, "control":CONTROL, "max_standby":16, "peers":peers,
+    });
+    write(&server, "routes.json", &serde_json::to_vec(&server_config)?)?;
+    write(&relay, "routes.json", &serde_json::to_vec(&relay_config)?)?;
     Ok(())
 }

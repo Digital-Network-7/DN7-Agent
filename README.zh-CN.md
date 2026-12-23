@@ -6,11 +6,11 @@
   <a href="README.md">English</a> · <strong>简体中文</strong>
 </p>
 
-DN7 Agent 是可选的 Rust 设备代理，面向内网中的 Linux 设备。网络集成完成后，配对设备将主动连接分配的 DN7 Relay，无需在路由器开放 SSH 入站端口。
+DN7 Agent 是可选的 Rust 设备代理，面向内网中的 Linux 设备。本机联调客户端可向 DN7 Server 注册，主动连接获准的 DN7 Relay 待命，不监听入站端口。
 
 ## 当前范围
 
-[协调器](src/coordinator.rs)在内存中管理配对状态和路由有效性。[Agent V1 客户端](src/protocol.rs)负责编码配对、注册、心跳及验证 Server 回执。独立的[本机回环联调客户端](tools/local/README.zh-CN.md)可在本地 DN7 Server 上配对、通过双向 TLS 注册并接收主动撤销事件。正式凭据交付、线上 Relay 分配、远程终端和文件传输仍待后续开发。
+[协调器](src/coordinator.rs)在内存中管理配对状态和路由有效性。[Agent V1 客户端](src/protocol.rs)负责编码配对、注册、心跳及验证 Server 回执。独立的[本机回环联调客户端](tools/local/README.zh-CN.md)可在本地 DN7 Server 上配对、通过双向 TLS 注册并接收主动撤销事件。显式启用后还可建立独立认证的回环待命连接。正式凭据交付、非回环网络、逐次会话授权、远程终端和文件传输仍待后续开发。
 
 ## Agent V1
 
@@ -19,6 +19,12 @@ DN7 Agent 是可选的 Rust 设备代理，面向内网中的 Linux 设备。网
 3. 同一时刻只允许一条未确认心跳，采样关闭或不可用时省略指标。仅匹配的回执可延长在线状态。心跳不授予连接 Relay 的权限。
 
 [配对测试](tests/enrollment.rs)复用上游 [Core 样例](https://github.com/Digital-Network-7/DN7-Core/tree/b3310a670f03ea0d3e3880190c32f097838a3177526867d751cb9a85af41bfd3/contracts/agent/v1)。[控制测试](tests/control.rs)在内存中让 Agent 和 Server 的协议状态机直接互通。
+
+## 可选待命连接
+
+两端明确启用[待命路由 V1](https://github.com/Digital-Network-7/DN7-Core/tree/da2a7755dfe41e9ff8b3ecaaab4f2d6018ce80e47526023ae3501bd47d46d83e/contracts/route/v1) 后，[Agent 路由客户端](src/protocol/control/routes.rs)通过已注册的 Server 连接申请全新分配。核对本地配置的 Relay、实例、对端身份与回环地址后才可拨号一次。设备在线时仍可能没有可用路由。只有 Server 收到两侧确认后才能标记待命就绪，随后待命连接只交换 WebSocket 控制帧。
+
+[确定性测试](tests/routes.rs)验证代次过期、误绑定、时限与心跳续期交错。[三进程联调](tools/local/README.zh-CN.md#待命联调)使用临时材料运行两个真实客户端，验证两侧独立续期、选择性撤销和服务失联。
 
 ## 本机采样
 
@@ -46,7 +52,7 @@ cargo run --frozen --release -- inspect
 
 需要支持 SHA-256 仓库的 Git 和 [rustup](https://rustup.rs/)。[rust-toolchain.toml](rust-toolchain.toml) 固定开发工具链，最低支持 Rust 1.96.0。
 
-首次在仓库根目录联网执行以下命令。[Core 锁文件](core.lock)固定原终端标注标签和 Agent V1 的精确提交。`.deps/DN7-Core-agent-v1` 使用独立检出，保留原有目录。[构建脚本](build.rs)在本地核验提交历史、终端 V1 契约未变以及工作树干净。
+首次在仓库根目录联网执行以下命令。[Core 锁文件](core.lock)固定原终端标注标签、Agent V1 与待命路由 V1 的精确提交。`.deps/DN7-Core-route-v1` 使用独立检出，保留原有目录。[构建脚本](build.rs)在本地核验提交历史、终端和 Agent 契约未变以及工作树干净。
 
 ```sh
 sh scripts/core.sh prepare

@@ -1,8 +1,8 @@
-# Agent and Server loopback integration
+# Agent, Server and Relay loopback integration
 
 **English** · [简体中文](README.zh-CN.md) · [Agent](../../README.md)
 
-This separate Unix test client opens two outbound TLS 1.3 WebSocket routes to `127.0.0.1:18444`. It runs in the foreground and listens on no ports. It supports owner-confirmed enrollment, device registration, optional Linux measurements and live revocation. Relay assignment, remote shells, file transfer and production credential delivery remain outside this tool.
+This separate Unix test client uses two outbound TLS 1.3 WebSocket paths to `127.0.0.1:18444` for enrollment and registration. It runs in the foreground and listens on no ports. It supports owner-confirmed enrollment, device registration, optional Linux measurements and live revocation. An optional local standby uses its own trust root, client identity and signed-in device generation. Remote shells, file transfer and production credentials remain outside this tool.
 
 ## Verify both processes
 
@@ -17,6 +17,22 @@ python3 -B tools/local/lab/e2e.py --server ../DN7-Server/target/debug/dn7-server
 The [Python 3.9+ test](lab/e2e.py) needs an unused port 18444 and an ephemeral local HTTP port. It starts a separate Server with a temporary database, creates two disposable accounts and sends the operator comparison through a private pipe. It checks the full pairing ID and name before approval, denies confirmation by a different account, rejects replay, registers with a separate device certificate and waits one real 30-second heartbeat. It verifies the other account cannot revoke the installation, then tests owner revocation and a blocked device restart. It stops its own processes and removes only its temporary directory. On Linux it also expects the reported metrics to appear in the authenticated inventory.
 
 The [Rust transport tests](src/tests.rs) use ephemeral loopback ports and independently generated credentials. They exercise Server approval and presence state machines, connection loss policy, certificate separation, malformed frames and local file protection. The ordinary workspace CI runs these tests without requiring DN7 Server.
+
+## Verify standby
+
+Build Server with `--agent-dir` and `--routes-dir` support, Relay with `--local-routes`, and the local Agent binaries above. Use a regular user and keep loopback ports 18444, 18446, 17446, 19092 and one temporary HTTP port available.
+
+```sh
+python3 -B tools/local/lab/routes.py \
+  --server ../DN7-Server/target/debug/dn7-server \
+  --relay ../DN7-Relay/target/debug/dn7-relay
+```
+
+The [standby exercise](lab/routes.py) creates two distinct installations and three disposable accounts. It checks presence while Relay is absent, admission when Relay appears, the two owner-only readiness records and aggregate slot count, heartbeat and lease acknowledgements, cross-account rejection and selective revocation. The remaining device must stay ready beyond the initial 60-second lease. Stopping Relay ends standby while preserving device registration. Restarting the remaining Agent without Server must yield zero TCP connections to a local standby sentinel. The test removes its private directory and stops its own processes.
+
+To exercise this flow manually, add `--second --routes` to the provisioning command in the next section, `--routes-dir "$LAB/fixture/server-routes"` to Server and `--routes` to the Agent run command. Start Relay in another terminal with `../DN7-Relay/target/debug/dn7-relay --local-routes "$LAB/fixture/relay-routes"`. Relay claims the instance once. Provision new material for another run. Without the Agent flag, existing device control operates independently of standby, even if files are present.
+
+The [route protocol](https://github.com/Digital-Network-7/DN7-Core/tree/da2a7755dfe41e9ff8b3ecaaab4f2d6018ce80e47526023ae3501bd47d46d83e/contracts/route/v1) binds each grant to the live installation, boot, control identities and Relay generation. The client rejects other endpoints, expired permits, stale replies and mismatched certificates. It checks each role's public key, label and credential period, enforces both monotonic and UTC deadlines and drops pending dials with the Server connection. A route failure requires a new allocation from Server. The standby socket cannot carry terminal traffic or choose an SSH target.
 
 ## Manual integration
 

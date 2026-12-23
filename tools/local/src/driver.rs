@@ -1,12 +1,12 @@
 use super::{
     Error, Result,
-    config::Local,
+    config::{Local, Standby},
     transport::{Endpoint, IO_LIMIT, Role, Socket},
 };
 use dn7_agent::{
     coordinator::Registration,
     metrics::{Report, Sample},
-    protocol::{self, Client, Enrollment, Event},
+    protocol::{self, Client, ControlEvent, Enrollment, Event, RouteAction},
 };
 use dn7_protocol::agent::v1::{FailureCode, Pending};
 use dn7_types::UtcTimestamp;
@@ -18,6 +18,8 @@ use tokio::{
     task::JoinHandle,
     time::{sleep_until, timeout},
 };
+
+mod standby;
 
 fn wall() -> Result<UtcTimestamp> {
     let millis = SystemTime::now()
@@ -44,12 +46,10 @@ pub async fn pair(
 ) -> Result<()> {
     let local = Local::open(path, Role::Enrollment)?;
     let endpoint = Endpoint::new(Role::Enrollment, local.identity(Role::Enrollment)?);
-    tokio::time::timeout_at(
-        local.deadline.into(),
-        enroll(&local, &endpoint, device_name, display),
-    )
-    .await
-    .map_err(|_| Error::Timeout)?
+    endpoint
+        .valid()
+        .during(enroll(&local, &endpoint, device_name, display))
+        .await
 }
 
 pub(super) async fn enroll(
@@ -68,8 +68,10 @@ pub(super) async fn enroll(
         .pending(&reply, Instant::now(), wall()?)
         .map_err(protocol_error)?;
     display(&device_name, owner.details())?;
-    let reply = socket.text(owner.deadline().min(local.deadline)).await?;
-    if Instant::now() >= local.deadline {
+    let reply = socket
+        .text(owner.deadline().min(socket.valid().deadline))
+        .await?;
+    if !socket.valid().live() {
         return Err(Error::Timeout);
     }
     let binding = owner
@@ -89,28 +91,53 @@ pub enum Notice {
     Received,
     /// Connection ended. Backoff applies before contacting Server again.
     Retrying,
+    /// Both Server and Relay confirmed the current standby.
+    StandbyReady,
+    /// Server accepted this Agent's distinct lease refresh.
+    StandbyRefreshed,
+    /// No current standby. Device registration may still be healthy.
+    StandbyUnavailable,
 }
 
 /// Run in the foreground until the owner cancels or Server refuses the device.
 /// Only transient failures and explicitly busy replies are retried.
 pub async fn run(path: &Path, metrics: bool, notify: impl FnMut(Notice)) -> Result<()> {
+    run_with_options(path, metrics, false, notify).await
+}
+
+/// Enable the dedicated local standby only on explicit request. This never
+/// accepts a network destination, credentials or SSH instructions from callers.
+pub async fn run_with_options(
+    path: &Path,
+    metrics: bool,
+    routes: bool,
+    notify: impl FnMut(Notice),
+) -> Result<()> {
     if metrics && !cfg!(target_os = "linux") {
         return Err(Error::Unsupported);
     }
     let local = Local::open(path, Role::Control)?;
     let endpoint = Endpoint::new(Role::Control, local.identity(Role::Control)?);
-    tokio::time::timeout_at(
-        local.deadline.into(),
-        monitor(&local, &endpoint, metrics, notify),
-    )
-    .await
-    .map_err(|_| Error::Timeout)?
+    let standby = routes.then(|| local.standby()).transpose()?;
+    let valid = standby.as_ref().map_or(endpoint.valid(), |plan| {
+        endpoint.valid().intersect(plan.endpoint.valid())
+    });
+    valid
+        .during(monitor(
+            &local,
+            &endpoint,
+            metrics,
+            standby.as_ref(),
+            notify,
+        ))
+        .await
 }
 
 pub(super) async fn monitor(
     local: &Local,
     endpoint: &Endpoint,
     metrics: bool,
+    standby: Option<&Standby>,
     mut notify: impl FnMut(Notice),
 ) -> Result<()> {
     let mut client = Client::new(local.binding()?, metrics, Instant::now());
@@ -125,15 +152,18 @@ pub(super) async fn monitor(
         let (attempt, request) = client.register(Instant::now()).map_err(protocol_error)?;
         let result = match endpoint.connect().await {
             Ok(mut socket) => {
-                let result = exchange(
-                    &mut client,
-                    attempt,
-                    &mut socket,
-                    request,
-                    metrics,
-                    &mut notify,
-                )
-                .await;
+                let result = socket
+                    .valid()
+                    .during(exchange(
+                        &mut client,
+                        attempt,
+                        &mut socket,
+                        request,
+                        metrics,
+                        standby,
+                        &mut notify,
+                    ))
+                    .await;
                 if result == Err(Error::Revoked) {
                     // Revoke before trying to flush a close frame to a slow Server.
                     local.retire()?;
@@ -164,9 +194,11 @@ async fn exchange(
     socket: &mut Socket,
     request: Vec<u8>,
     metrics: bool,
+    config: Option<&Standby>,
     notify: &mut impl FnMut(Notice),
 ) -> Result<()> {
     let mut observer = None;
+    let mut route: Option<standby::Runtime<'_>> = None;
     let until = client
         .schedule(Instant::now())
         .map_err(protocol_error)?
@@ -177,34 +209,67 @@ async fn exchange(
         .send(request, until.min(Instant::now() + IO_LIMIT))
         .await?;
     loop {
+        if let Some(runtime) = route.as_mut() {
+            let action = runtime
+                .state
+                .poll(client, Instant::now(), wall()?)
+                .map_err(protocol_error)?;
+            if !matches!(action, RouteAction::Idle) {
+                runtime.apply(action, socket, client, notify).await?;
+                continue;
+            }
+        }
         let state = client.schedule(Instant::now()).map_err(protocol_error)?;
         if state.attempt != Some(attempt) {
             return Err(Error::Timeout);
         }
-        let expires = state.status.next_check.ok_or(Error::Timeout)?;
+        let mut expires = state.status.next_check.ok_or(Error::Timeout)?;
+        if let Some(route_deadline) = route.as_ref().and_then(|rt| rt.state.deadline()) {
+            expires = expires.min(route_deadline);
+        }
         let due = state.heartbeat_at.unwrap_or(expires);
-        let raw = if Instant::now() >= due {
-            // A revocation wins over a slow procfs read. Only a receipt, never
-            // a local write or a WebSocket ping, can extend the idle deadline.
-            tokio::select! {
-                biased;
-                reply=socket.text(expires)=>reply?,
-                sample=observe(&mut observer)=>{
-                    let now=Instant::now();
-                    if now>=expires {return Err(Error::Timeout);}
-                    let bytes=client.heartbeat(attempt,sample,now).map_err(protocol_error)?;
-                    socket.send(bytes,expires.min(now+IO_LIMIT)).await?;
+        let heartbeat_due = Instant::now() >= due;
+        // Drop both connections on control loss. The Server gets priority
+        // over standby frames, even during a pending mTLS handshake.
+        let raw = tokio::select! {
+            biased;
+            _=sleep_until(expires.into())=>continue,
+            reply=socket.text(expires)=>match reply {
+                Err(Error::Timeout)=>continue,
+                result=>result?,
+            },
+            result=standby::observe(&mut route,expires)=>{
+                let rt=route.as_mut().ok_or(Error::Protocol)?;
+                let action=rt.observed(client,result)?;
+                rt.apply(action,socket,client,notify).await?;
+                continue;
+            }
+            _=sleep_until(due.into()),if !heartbeat_due && due<expires=>continue,
+            sample=observe(&mut observer),if heartbeat_due=>{
+                let now=Instant::now();
+                if now>=expires {continue}
+                let bytes=client.heartbeat(attempt,sample,now).map_err(protocol_error)?;
+                socket.send(bytes,expires.min(now+IO_LIMIT)).await?;
+                continue;
+            }
+        };
+        let now = Instant::now();
+        let event = if let Some(rt) = route.as_mut() {
+            match rt
+                .state
+                .control(client, &raw, now, wall()?)
+                .map_err(protocol_error)?
+            {
+                ControlEvent::Agent(event) => event,
+                ControlEvent::Route(action) => {
+                    rt.apply(action, socket, client, notify).await?;
                     continue;
                 }
             }
         } else {
-            match socket.text(due.min(expires)).await {
-                Err(Error::Timeout) if due < expires => continue,
-                result => result?,
-            }
+            client.receive(attempt, &raw, now).map_err(protocol_error)?
         };
-        let now = Instant::now();
-        match client.receive(attempt, &raw, now).map_err(protocol_error)? {
+        match event {
             Event::Registered => {
                 let next = client
                     .schedule(now)
@@ -219,6 +284,12 @@ async fn exchange(
                 }
                 if metrics {
                     observer = Some(Observer::start());
+                }
+                if let Some(plan) = config {
+                    let state = client
+                        .routes(attempt, plan.pins, now)
+                        .map_err(protocol_error)?;
+                    route = Some(standby::Runtime::new(state, &plan.endpoint));
                 }
                 notify(Notice::Registered);
             }

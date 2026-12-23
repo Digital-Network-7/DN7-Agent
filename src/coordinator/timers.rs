@@ -18,6 +18,25 @@ impl Agent {
         Ok(())
     }
 
+    /// Delay a fresh assignment after a failed or revoked standby. Do not
+    /// shorten a Server-provided retry floor on a later disconnect.
+    pub(crate) fn defer_route(
+        &mut self,
+        control: Control,
+        failures: u8,
+        minimum: Duration,
+        now: Instant,
+    ) -> Result<()> {
+        self.advance(now)?;
+        self.authorize(control)?;
+        if self.standby.is_some() || self.pending.is_some() {
+            return Err(Rejection::State);
+        }
+        let at = now + retry::delay(failures, minimum);
+        self.route_retry_at = Some(self.route_retry_at.map_or(at, |old| old.max(at)));
+        Ok(())
+    }
+
     /// Process timeouts before observing status. An old status snapshot never
     /// authorizes new work. Check again after wakeup and before dispatch.
     pub fn status(&mut self, now: Instant) -> Result<Status> {

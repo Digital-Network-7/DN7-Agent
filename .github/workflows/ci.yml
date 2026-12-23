@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Prepare the pinned Agent revision and verify the terminal baseline
+      - name: Prepare standby routes and verify the terminal and Agent baselines
         run: sh scripts/core.sh prepare
       - name: Select minimum supported Rust
         if: matrix.toolchain != 'pinned'

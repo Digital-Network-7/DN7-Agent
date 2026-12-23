@@ -29,6 +29,7 @@ Thumbs.db
 # Isolated local client and test configuration
 local.json
 agent.json
+routes.json
 binding.json
 retired
 *.new

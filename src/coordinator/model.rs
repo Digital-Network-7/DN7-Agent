@@ -132,6 +132,9 @@ impl Request {
     pub fn control(self) -> Control {
         self.control
     }
+    pub(crate) fn deadline(self) -> Instant {
+        self.sent + super::RESPONSE_LIMIT
+    }
     /// Existing assignment for a refresh, absent on a new allocation.
     pub fn refresh(self) -> Option<Assignment> {
         self.refresh

@@ -1,8 +1,8 @@
-# Agent 和 Server 本机联调
+# Agent、Server 与 Relay 本机联调
 
 [English](README.md) · **简体中文** · [Agent](../../README.zh-CN.md)
 
-独立 Unix 测试客户端仅向 `127.0.0.1:18444` 主动建立两条 TLS 1.3 WebSocket 连接。程序在前台运行，不监听任何端口。支持持有人确认配对、设备注册、可选 Linux 指标和主动撤销。Relay 分配、远程终端、文件传输和正式凭据交付仍待后续开发。
+独立 Unix 测试客户端通过 `127.0.0.1:18444` 上的两个 TLS 1.3 WebSocket 路径完成配对与注册。程序在前台运行，不监听任何端口。支持持有人确认配对、设备注册、可选 Linux 指标和主动撤销。可选待命连接使用独立信任根、客户端身份与设备当前注册代次。远程终端、文件传输和正式凭据交付仍待后续开发。
 
 ## 双进程验收
 
@@ -17,6 +17,22 @@ python3 -B tools/local/lab/e2e.py --server ../DN7-Server/target/debug/dn7-server
 [Python 3.9 及以上版本测试脚本](lab/e2e.py)要求 18444 和一个随机回环 HTTP 端口可用。脚本启动独立 Server，创建临时数据库和两个测试账户，通过私有管道读取配对信息。它在确认前核对完整配对 ID 与设备名，验证另一账户无法确认、同一确认无法重放、设备凭独立证书注册，随后等待 30 秒真实心跳。脚本还检查跨账户拒撤、持有人主动撤销、设备重启被拒。结束后仅关闭自己创建的进程并清理独立临时目录。Linux 上还检查实际指标是否出现在持有人设备列表中。
 
 [Rust 传输测试](src/tests.rs)使用临时回环端口与独立生成的临时证书，覆盖 Server 的确认和在线状态机、重试策略、证书隔离、异常帧与本机文件保护。工作区常规 CI 不依赖 DN7 Server 二进制。
+
+## 待命联调
+
+准备支持 `--agent-dir` 和 `--routes-dir` 的 Server、支持 `--local-routes` 的 Relay 及上节的 Agent 联调程序。使用普通用户，确保回环端口 18444、18446、17446、19092 和一个临时 HTTP 端口可用。
+
+```sh
+python3 -B tools/local/lab/routes.py \
+  --server ../DN7-Server/target/debug/dn7-server \
+  --relay ../DN7-Relay/target/debug/dn7-relay
+```
+
+[联调脚本](lab/routes.py)创建两套独立设备身份和三个临时账户。它先验证无 Relay 时设备仍能注册，再启动 Relay，核对两名持有人各自的就绪状态与汇总槽位数，观察真实心跳与续期回执，验证跨账户拒绝和持有人选择性撤销。剩余设备必须跨过首次 60 秒租期仍保持待命。关闭 Relay 后设备仍应在线，但待命失效。关闭 Server 再启动保留绑定的 Agent 时，回环监听哨兵应收到零次连接。脚本自行关闭所启动的进程并清理临时目录。
+
+手动联调时，为下节配置生成命令加 `--second --routes`，为 Server 加 `--routes-dir "$LAB/fixture/server-routes"`，为 Agent 的 run 命令加 `--routes`。在另一终端运行 `../DN7-Relay/target/debug/dn7-relay --local-routes "$LAB/fixture/relay-routes"`。Relay 实例只能认领一次，下次测试应生成全新配置。即使本地已有待命材料，Agent 未显式启用时也只维持原有设备控制连接。
+
+[待命路由协议](https://github.com/Digital-Network-7/DN7-Core/tree/da2a7755dfe41e9ff8b3ecaaab4f2d6018ce80e47526023ae3501bd47d46d83e/contracts/route/v1)将每次分配绑定到当前安装、启动、两端控制代次和 Relay 实例。客户端拒绝其他目标、过期许可、旧回复和不匹配的证书，检查各角色公钥、客户端标签和有效期，同时执行单调与 UTC 期限。Server 控制连接断开时，正在拨号的待命连接也会取消。待命失败必须重新请求 Server。待命连接不能携带终端数据或指定 SSH 目标。
 
 ## 手动联调
 
