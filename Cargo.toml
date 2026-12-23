@@ -1,0 +1,21 @@
+[package]
+name = "dn7-agent"
+version = "0.1.0"
+description = "Linux device agent for DN7"
+repository = "https://github.com/Digital-Network-7/DN7-Agent"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[workspace]
+exclude = [".deps/DN7-Core"]
+resolver = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[dependencies]
+dn7-types = { path = ".deps/DN7-Core/crates/dn7-types" }
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }

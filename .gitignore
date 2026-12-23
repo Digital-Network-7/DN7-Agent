@@ -1,12 +1,27 @@
-# Local files
+# Workstation files
 .DS_Store
 ._*
 Thumbs.db
 *.swp
 *.log
 
-# Local configuration and secrets
+# Untracked local settings, credentials and identity material
 .env
 .env.*
 !.env.example
 !.env.*.example
+/.local/
+*.local.toml
+*.local.json
+*.key
+*.der
+*.crt
+*.pem
+*.p12
+*.pfx
+*.token
+*.secret
+
+# Locked Core checkout and Rust outputs
+/.deps/
+/target/
