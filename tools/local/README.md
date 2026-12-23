@@ -20,7 +20,15 @@ The [Rust transport tests](src/tests.rs) use ephemeral loopback ports and indepe
 
 ## Verify standby
 
-Build Server with `--agent-dir` and `--routes-dir` support, Relay with `--local-routes`, and the local Agent binaries above. Use a regular user and keep loopback ports 18444, 18446, 17446, 19092 and one temporary HTTP port available.
+Use the verified [Server revision](https://github.com/Digital-Network-7/DN7-Server/commit/5d2a35e6ce976b32fa82821b19a2754705fc384e25dcd38a8d30a17c83d21f5f) and [Relay revision](https://github.com/Digital-Network-7/DN7-Relay/commit/2ea70fdd54b00f40d682f13bdd3b3af89bc49aa05870dfbc203952663d49d706) in local sibling repositories. Prepare the Agent Core checkout and cache each project's locked dependencies first. Use a regular user and keep loopback ports 18444, 18446, 17446, 19092 and one temporary HTTP port available.
+
+```sh
+sh tools/local/lab/verify-routes.sh
+```
+
+The [offline runner](lab/verify-routes.sh) extracts both exact commits into a private temporary directory, verifies the prepared Core revision against all three projects, builds with frozen lockfiles and starts the exercise below. It does not depend on the current branch or modify another checkout. Pass the two local source directories as positional arguments when they are outside the standard sibling layout. Set `DN7_ROUTE_TARGET_DIR` to an absolute private cache path for read-only source trees.
+
+To test another combination of already-built binaries without the revision check, run the Python harness directly.
 
 ```sh
 python3 -B tools/local/lab/routes.py \

@@ -20,7 +20,15 @@ python3 -B tools/local/lab/e2e.py --server ../DN7-Server/target/debug/dn7-server
 
 ## 待命联调
 
-准备支持 `--agent-dir` 和 `--routes-dir` 的 Server、支持 `--local-routes` 的 Relay 及上节的 Agent 联调程序。使用普通用户，确保回环端口 18444、18446、17446、19092 和一个临时 HTTP 端口可用。
+使用已验证的 [Server 提交](https://github.com/Digital-Network-7/DN7-Server/commit/5d2a35e6ce976b32fa82821b19a2754705fc384e25dcd38a8d30a17c83d21f5f) 和 [Relay 提交](https://github.com/Digital-Network-7/DN7-Relay/commit/2ea70fdd54b00f40d682f13bdd3b3af89bc49aa05870dfbc203952663d49d706)，在同级仓库中保留这两个提交，先准备 Agent 的 Core 检出并缓存各项目的锁定依赖。使用普通用户，确保回环端口 18444、18446、17446、19092 和一个临时 HTTP 端口可用。
+
+```sh
+sh tools/local/lab/verify-routes.sh
+```
+
+[离线入口](lab/verify-routes.sh)将两份指定提交提取到私有临时目录，分别核验三端的 Core 锁，按冻结锁文件构建并运行下方测试。该命令不依赖当前分支，不会切换或改写其他仓库。非同级目录可依次传入 Server 和 Relay 的本地源码路径。使用只读源码树时，可将 `DN7_ROUTE_TARGET_DIR` 设为私有构建缓存的绝对路径。
+
+需要对不同版本的现成二进制做兼容性验证时，可直接运行下方 Python 脚本，跳过源码版本检查。
 
 ```sh
 python3 -B tools/local/lab/routes.py \
