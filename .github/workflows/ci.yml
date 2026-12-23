@@ -48,5 +48,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --frozen -- -D warnings
       - name: Build isolated loopback client and temporary credential issuer
         run: cargo build --frozen -p dn7-agent-local --bins --examples
+      - name: Check consecutive standby fixtures on loopback
+        if: matrix.toolchain == 'pinned'
+        run: python3 -B tools/local/lab/test_ports.py
       - run: cargo test --workspace --frozen
       - run: cargo doc --workspace --no-deps --frozen

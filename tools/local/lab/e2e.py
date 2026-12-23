@@ -31,7 +31,13 @@ def check(condition, label):
 
 def unused_port(port=0):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        # Match the Rust TCP listeners on fixed ports. An earlier test may
+        # have finished while its last connection is still in TIME_WAIT.
+        # listen() also checks exclusivity when bind() alone would succeed.
+        if port:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((LOOPBACK, port))
+        sock.listen(1)
         return sock.getsockname()[1]
 
 
