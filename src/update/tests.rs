@@ -275,3 +275,23 @@ fn both_clocks_must_fit_the_release_window_and_an_old_reference_never_grants_adm
             .is_err()
     );
 }
+
+#[test]
+fn the_whole_trial_fits_both_release_clocks_and_the_monotonic_reference_limit() {
+    let release = trust().verify(&bundle(6), reference()).unwrap();
+    let start = Instant::now();
+    let check = |age: u64, trusted: i64, wall: i64| {
+        Reference::new(instant(trusted - age as i64), start).check_for(
+            release,
+            instant(wall),
+            start + Duration::from_millis(age),
+            Duration::from_secs(30),
+        )
+    };
+    let end = release.expires.unix_millis();
+    let valid = end - 30_001;
+    assert_eq!(check(270_000, valid, valid), Ok(valid));
+    assert_eq!(check(270_001, valid, valid), Err(Error::Time));
+    assert_eq!(check(269_000, valid + 1, valid), Err(Error::Time));
+    assert_eq!(check(269_000, valid, valid + 1), Err(Error::Time));
+}

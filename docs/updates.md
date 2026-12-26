@@ -18,6 +18,8 @@ Agent V1 requires three canonical decimal version components in the range 0–65
 
 `issued_at` is inclusive and `expires_at` exclusive. Both use Core UTC timestamps with milliseconds and the interval is at most 31 days. New admissions require independently trusted UTC observed in this process within five minutes. Its monotonic projection and the current wall clock must agree within two seconds and both lie within the signed interval. Defer updates when time is unreliable. A package timestamp or an unverified local clock cannot serve as that reference.
 
+Activation checks the full 30-second interval twice, including immediately before publishing the trial. Both clock projections must stay strictly before expiry, and the reference may be at most five minutes old at the deadline. A failed precondition consumes no build number. Refresh the independent reference or obtain a package with enough validity before retrying. Publication time counts toward the trial. Selection and confirmation still check the actual clocks.
+
 ## Private storage
 
 The trusted supervisor supplies a dedicated empty directory below a trusted parent for [`Slots::provision`](../src/update/storage.rs), with an already healthy, signed baseline. Never point the store at identities, user data or service configuration. The directory must belong to the effective user with mode 0700. Only one update owner can hold the directory lock. Files use fixed names and mode 0600. Symbolic links, hard links and unrelated files at provisioning are refused.

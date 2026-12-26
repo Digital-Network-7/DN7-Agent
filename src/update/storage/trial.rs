@@ -163,19 +163,21 @@ impl Slots {
         if release != expected {
             return Err(Error::Stale);
         }
-        self.check(release, current, clock)?;
+        self.check(release, current, clock, PROBATION)?;
         self.disk.reserve(0)?;
         let record = Record {
             secondary: !self.state.current.secondary,
             digest: release.digest,
         };
         self.gate.pause()?;
-        let switched = self
-            .disk
-            .rename(NEXT, record.name())
-            .and_then(|_| self.check(release, current, clock));
-        let trusted = match switched {
-            Ok(utc) => utc,
+        let switched = self.disk.rename(NEXT, record.name()).and_then(|_| {
+            // Publication time counts toward this same bounded interval.
+            let started = Instant::now();
+            self.check(release, current, clock, PROBATION)
+                .map(|trusted| (started, trusted))
+        });
+        let (started, trusted) = match switched {
+            Ok(validated) => validated,
             Err(error) => {
                 // No selection was published. Recheck the baseline before resuming.
                 self.confirm_idle()?;
@@ -190,7 +192,6 @@ impl Slots {
             failure: None,
             ..self.state
         })?;
-        let started = Instant::now();
         let trial = Trial {
             id: Uuid::new_v4(),
             release,

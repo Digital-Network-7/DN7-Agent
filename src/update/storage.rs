@@ -187,7 +187,13 @@ impl Slots {
         Ok(current)
     }
 
-    fn check(&self, candidate: Release, current: Release, clock: Reference) -> Result<i64> {
+    fn check(
+        &self,
+        candidate: Release,
+        current: Release,
+        clock: Reference,
+        duration: Duration,
+    ) -> Result<i64> {
         candidate.upgrade_from(current, self.state.highest)?;
         if self
             .state
@@ -196,7 +202,7 @@ impl Slots {
         {
             return Err(Error::Downgrade);
         }
-        let utc = clock.admission(candidate)?;
+        let utc = clock.admission_for(candidate, duration)?;
         if utc < self.state.trusted {
             return Err(Error::Time);
         }
@@ -211,7 +217,7 @@ impl Slots {
         }
         let candidate = self.trust.verify(package, clock)?;
         let current = self.current()?;
-        self.check(candidate, current, clock)?;
+        self.check(candidate, current, clock, Duration::ZERO)?;
         self.disk.reserve(package.len())?;
         self.disk.replace(NEXT, package)?;
         Ok(candidate)

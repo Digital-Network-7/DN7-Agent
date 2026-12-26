@@ -122,13 +122,37 @@ impl Reference {
     }
 
     fn admission(self, release: Release) -> Result<i64> {
+        self.admission_for(release, Duration::ZERO)
+    }
+
+    fn admission_for(self, release: Release, duration: Duration) -> Result<i64> {
         let ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Error::Time)?
             .as_millis();
         let wall = UtcTimestamp::from_unix_millis(i64::try_from(ms).map_err(|_| Error::Time)?)
             .map_err(|_| Error::Time)?;
-        self.check(release, wall, Instant::now())
+        self.check_for(release, wall, Instant::now(), duration)
+    }
+
+    fn check_for(
+        self,
+        release: Release,
+        wall: UtcTimestamp,
+        now: Instant,
+        duration: Duration,
+    ) -> Result<i64> {
+        let trusted = self.check(release, wall, now)?;
+        if !duration.is_zero() {
+            // The same strict checks must still pass at the projected end.
+            // Persist only the observation made now, never the projection.
+            let end = now.checked_add(duration).ok_or(Error::Time)?;
+            let ms = i64::try_from(duration.as_millis()).map_err(|_| Error::Time)?;
+            let later = wall.unix_millis().checked_add(ms).ok_or(Error::Time)?;
+            let projected = UtcTimestamp::from_unix_millis(later).map_err(|_| Error::Time)?;
+            self.check(release, projected, end)?;
+        }
+        Ok(trusted)
     }
 
     fn check(self, release: Release, wall: UtcTimestamp, now: Instant) -> Result<i64> {
