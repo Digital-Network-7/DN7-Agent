@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    task::JoinHandle,
+    sync::{Semaphore, oneshot},
     time::{sleep_until, timeout_at},
 };
 
@@ -337,6 +337,36 @@ async fn exchange(
     }
 }
 
+// A blocked statvfs cannot be cancelled. One permit covers all control
+// generations, including a read whose owner has disconnected. A detached
+// read-only thread keeps runtime shutdown independent of the filesystem.
+static HOST_READ: Semaphore = Semaphore::const_new(1);
+const READ_BUDGET: Duration = Duration::from_millis(500);
+type PendingSample = oneshot::Receiver<Option<Sample>>;
+
+fn sample_once(
+    slot: &'static Semaphore,
+    until: Instant,
+    collect: impl FnOnce() -> Option<Sample> + Send + 'static,
+) -> Option<PendingSample> {
+    let permit = slot.try_acquire().ok()?;
+    let (send, receive) = oneshot::channel();
+    std::thread::Builder::new()
+        .name("dn7-metrics".into())
+        .spawn(move || {
+            if send.is_closed() || Instant::now() >= until {
+                return;
+            }
+            // An initial baseline might only be consumed at the next
+            // heartbeat. Check its original deadline on this thread too.
+            let result = collect().filter(|_| Instant::now() < until);
+            drop(permit);
+            let _ = send.send(result);
+        })
+        .ok()?;
+    Some(receive)
+}
+
 // The select can drop the waiter on a routine wakeup, a control reply or
 // standby traffic. Keep the read, its original budget and the completed result
 // with this heartbeat until it can be sent on the same control generation.
@@ -349,15 +379,19 @@ enum Observation {
 struct Observer {
     observation: Observation,
     previous: Option<Sample>,
-    task: Option<JoinHandle<Option<Sample>>>,
+    task: Option<PendingSample>,
 }
 
 impl Observer {
     fn start() -> Self {
+        Self::start_with(|| Sample::collect().ok())
+    }
+
+    fn start_with(collect: impl FnOnce() -> Option<Sample> + Send + 'static) -> Self {
         Self {
             observation: Observation::Idle,
             previous: None,
-            task: Some(tokio::task::spawn_blocking(|| Sample::collect().ok())),
+            task: sample_once(&HOST_READ, Instant::now() + READ_BUDGET, collect),
         }
     }
 
@@ -366,27 +400,32 @@ impl Observer {
             Observation::Ready(report) => return report,
             Observation::Reading(until) => until,
             Observation::Idle => {
-                // An unfinished baseline or late read never queues another.
-                if let Some(task) = self.task.as_mut() {
-                    if !task.is_finished() {
-                        return None;
-                    }
-                    self.previous = task.await.ok().flatten();
+                // Only registration leaves an initial baseline here. A
+                // pending read still owns the permit even after we drop it.
+                if let Some(mut baseline) = self.task.take() {
+                    self.previous = baseline.try_recv().ok().flatten();
                 }
-                let until = Instant::now() + Duration::from_millis(500);
-                self.task = Some(tokio::task::spawn_blocking(|| Sample::collect().ok()));
+                let until = Instant::now() + READ_BUDGET;
+                self.task = sample_once(&HOST_READ, until, || Sample::collect().ok());
                 self.observation = Observation::Reading(until);
                 until
             }
         };
-        let result = timeout_at(until.into(), self.task.as_mut()?).await.ok()?;
+        let result = match self.task.as_mut() {
+            Some(task) => timeout_at(until.into(), task)
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .flatten(),
+            None => None,
+        };
         self.task = None;
-        let previous = std::mem::replace(&mut self.previous, result.ok().flatten());
-        // A ready task can win timeout_at even after its deadline. Keep that
-        // sample only as a baseline, never as the end of this interval.
+        let previous = self.previous.take();
+        // A ready receiver can win timeout_at even after its deadline.
         if Instant::now() >= until {
             return None;
         }
+        self.previous = result;
         self.previous.as_ref()?.since(previous.as_ref()?).ok()
     }
 
