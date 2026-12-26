@@ -1,8 +1,10 @@
 //! Private, inert release packages. No external paths are derived from bytes.
 mod disk;
 mod gate;
+mod transition;
 mod trial;
 pub use gate::{Admission, Work};
+use transition::Transition;
 use trial::Probe;
 pub use trial::{Failure, Health, Progress, Trial};
 
@@ -49,7 +51,11 @@ impl Record {
     }
 
     fn verify(self, disk: &Disk, trust: &Trust) -> Result<Image> {
-        let package = disk.read(self.name(), MAX_PACKAGE_BYTES)?;
+        self.verify_at(disk, trust, self.name())
+    }
+
+    fn verify_at(self, disk: &Disk, trust: &Trust, name: &str) -> Result<Image> {
+        let package = disk.read(name, MAX_PACKAGE_BYTES)?;
         let release = trust.authenticate(&package)?;
         if release.digest != self.digest {
             return Err(Error::Storage);
@@ -71,6 +77,8 @@ struct State {
     floor: Option<[u16; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failure: Option<Failure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transition: Option<Transition>,
 }
 
 impl State {
@@ -84,11 +92,7 @@ impl State {
         if value.format != 1
             || value.highest == 0
             || value.trusted <= 0
-            || value.previous.is_some() && value.trial.is_some()
-            || value
-                .previous
-                .or(value.trial)
-                .is_some_and(|r| r.secondary == value.current.secondary)
+            || !value.valid_placement()
             || serde_json::to_vec(&value).map_err(|_| Error::Storage)? != raw
         {
             return Err(Error::Storage);
@@ -97,6 +101,9 @@ impl State {
     }
 
     fn persist(self, disk: &Disk) -> Result<()> {
+        if !self.valid_placement() {
+            return Err(Error::Storage);
+        }
         let raw = serde_json::to_vec(&self).map_err(|_| Error::Storage)?;
         // Detect partial writes/corruption. The trusted owner and private
         // directory protect this state from other users.
@@ -139,6 +146,7 @@ impl Slots {
             trusted: clock.admission(release)?,
             floor: None,
             failure: None,
+            transition: None,
         };
         state.persist(&disk)?;
         Ok(Self::loaded(disk, trust, state))
@@ -179,12 +187,7 @@ impl Slots {
     }
 
     fn confirmed(&self) -> Result<Image> {
-        self.ensure_state()?;
-        let current = self.state.current.verify(&self.disk, &self.trust)?;
-        if current.release.build > self.state.highest {
-            return Err(Error::Storage);
-        }
-        Ok(current)
+        self.confirmed_location().map(|(image, _)| image)
     }
 
     fn check(
@@ -218,6 +221,7 @@ impl Slots {
         let candidate = self.trust.verify(package, clock)?;
         let current = self.current()?;
         self.check(candidate, current, clock, Duration::ZERO)?;
+        self.prepare_stage()?;
         self.disk.stage(package)?;
         Ok(candidate)
     }

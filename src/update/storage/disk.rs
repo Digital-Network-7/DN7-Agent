@@ -147,6 +147,14 @@ impl Disk {
         read_bytes(file, len as usize)
     }
 
+    pub(super) fn staged(&self) -> Result<bool> {
+        Ok(self.file(NEXT)?.is_some())
+    }
+
+    pub(super) fn sync_directory(&self) -> Result<()> {
+        self.dir.sync_all().map_err(|_| Error::Storage)
+    }
+
     #[cfg(test)]
     fn boundary(&self) -> Result<()> {
         if let Some(left) = self.stop.get() {

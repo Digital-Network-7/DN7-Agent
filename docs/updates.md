@@ -28,6 +28,8 @@ Staging requires the candidate size plus 4 MiB free. Writes use an exclusive tem
 
 The locked directory reserves `release-tmp` solely for interrupted writes. Before checking space for a retry, the supervisor removes only this private, single-link regular file within the package size limit, syncs the directory and measures available space again. If an earlier attempt completed the rename, a byte-for-byte match against the freshly authenticated package allows reuse with no new copy. The 4 MiB reserve still applies.
 
+When A and B are the previous and current confirmed packages, C stays in the existing staging file throughout its trial. Budget for all three files. A failed or interrupted trial still selects B and allows one authorized rollback to A. Only after confirmation can the state commit C as current and B as previous. During that transition the owner authenticates the exact committed C in staging or in A's retired slot. Restart is read-only. The next staging operation completes the move before it reuses the name. The optional transition field is omitted from settled ledgers. Finish or recover a transition with a compatible supervisor before changing supervisor versions.
+
 ## Trial and recovery
 
 The [supervisor API](../src/update/storage/trial.rs) returns verified bytes. It does not launch a candidate, monitor a service or issue credentials. A future independent supervisor must perform these steps.

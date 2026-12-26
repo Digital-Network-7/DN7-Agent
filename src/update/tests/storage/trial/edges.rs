@@ -1,5 +1,7 @@
 use super::*;
 
+mod consecutive;
+
 fn confirmed(root: &Temp) -> Slots {
     let mut owner = root.slots();
     owner.confirm_idle().unwrap();

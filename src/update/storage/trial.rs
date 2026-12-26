@@ -122,7 +122,7 @@ impl Slots {
         };
         self.ensure_state()?;
         let trial = self.state.trial.ok_or(Error::Stale)?;
-        let image = trial.verify(&self.disk, &self.trust)?;
+        let image = self.trial_image(trial)?;
         probe.clock.admission(image.release)?;
         if probe.trial.release != image.release || Instant::now() >= probe.trial.deadline() {
             return Err(Error::Stale);
@@ -140,16 +140,6 @@ impl Slots {
         Ok(self.state.failure.map(|why| (self.state.highest, why)))
     }
 
-    fn publish(&mut self, next: State) -> Result<()> {
-        // Fail closed on any uncertain commit. Only a fresh open can tell
-        // whether the atomic rename became durable.
-        self.uncertain = true;
-        next.persist(&self.disk)?;
-        self.state = next;
-        self.uncertain = false;
-        Ok(())
-    }
-
     /// Revalidate both slots, pause admission only if drained, then durably
     /// record the trial before allowing the owner to access its bytes.
     pub fn activate(&mut self, expected: Release, clock: Reference) -> Result<Trial> {
@@ -157,6 +147,9 @@ impl Slots {
             return Err(Error::Busy);
         }
         let current = self.current()?;
+        if self.state.transition == Some(Transition::Promoting) {
+            return Err(Error::Stale);
+        }
         let release = self
             .trust
             .authenticate(&self.disk.read(NEXT, MAX_PACKAGE_BYTES)?)?;
@@ -164,18 +157,25 @@ impl Slots {
             return Err(Error::Stale);
         }
         self.check(release, current, clock, PROBATION)?;
+        if let Some(previous) = self.state.previous {
+            previous.verify(&self.disk, &self.trust)?;
+        }
         self.disk.prepare_space(0)?;
         let record = Record {
             secondary: !self.state.current.secondary,
             digest: release.digest,
         };
         self.gate.pause()?;
-        let switched = self.disk.rename(NEXT, record.name()).and_then(|_| {
+        let staged = self.state.previous.is_some();
+        let switched = (|| {
+            if !staged {
+                self.disk.rename(NEXT, record.name())?;
+            }
             // Publication time counts toward this same bounded interval.
             let started = Instant::now();
             self.check(release, current, clock, PROBATION)
                 .map(|trusted| (started, trusted))
-        });
+        })();
         let (started, trusted) = match switched {
             Ok(validated) => validated,
             Err(error) => {
@@ -185,7 +185,7 @@ impl Slots {
             }
         };
         self.publish(State {
-            previous: None,
+            transition: staged.then_some(Transition::StagedTrial),
             trial: Some(record),
             highest: release.build,
             trusted,
@@ -236,7 +236,7 @@ impl Slots {
         self.current()?;
         let pending = self.state.trial.ok_or(Error::Stale)?;
         if result == Progress::Confirmed {
-            if pending.verify(&self.disk, &self.trust).is_err() {
+            if self.trial_image(pending).is_err() {
                 result = Progress::RolledBack(Failure::Image);
             } else if Instant::now() >= trial.deadline() {
                 result = Progress::RolledBack(Failure::Timeout);
@@ -246,16 +246,21 @@ impl Slots {
         }
         let mut next = State {
             trial: None,
+            transition: None,
             ..self.state
         };
         if let Progress::RolledBack(why) = result {
             next.failure = Some(why);
         } else {
+            if self.state.transition == Some(Transition::StagedTrial) {
+                next.transition = Some(Transition::Promoting);
+            }
             next.previous = Some(next.current);
             next.current = pending;
             next.floor = Some(trial.release.version);
         }
         self.publish(next)?;
+        self.finish_promotion()?;
         Ok(result)
     }
 
@@ -275,6 +280,8 @@ impl Slots {
         self.publish(State {
             current: prior,
             previous: None,
+            trial: None,
+            transition: None,
             failure: Some(Failure::Manual),
             ..self.state
         })?;
