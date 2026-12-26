@@ -30,6 +30,8 @@ With [route V1](https://github.com/Digital-Network-7/DN7-Core/tree/da2a7755dfe41
 
 ### Scheduled standby
 
+If the standby drops or is revoked during a placement read, Agent keeps the original request ID and timeout. A usable reply updates the revision history and triggers one fresh read before the next allocation. A missing or unusable target follows the usual retry delay. The assignment backoff and Server retry minimum still apply.
+
 A registered Agent can opt into [placement V1](https://github.com/Digital-Network-7/DN7-Core/tree/c4cedec89ec1b681db1669b82f848b64cf39d2a493cec149c220996aa72e95e7/contracts/placement/v1). It reads Server time and a device-scoped revision before allocation, at Beijing midnight and at the 48-hour handover boundary. Reconnects start with a fresh read. A missing successor raises a warning. The device refuses stale plans and cannot dial an unapproved peer. A new binding still needs both route proofs. If the offer names the expected Relay but its instance, peer or endpoint has changed, the scheduled client releases that offer without dialing and requests a fresh plan with backoff. Control heartbeats continue. The warning persists until a locally approved assignment is confirmed. Replacement credentials still require separate provisioning. See the [loopback exercise](tools/local/README.md#scheduled-placement).
 
 ## Local host check

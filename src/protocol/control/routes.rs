@@ -390,7 +390,7 @@ impl Routes {
                 return Err(Error::Mismatch);
             }
             if let Some(plan) = self.placement.as_mut() {
-                plan.refresh(now);
+                plan.standby_lost(now);
             }
             return self.close(client, now, false, Duration::ZERO);
         }
@@ -659,7 +659,7 @@ impl Routes {
             && let Some(plan) = self.placement.as_mut()
             && plan.target(now) == Some(key.relay_id)
         {
-            plan.refresh(now);
+            plan.standby_lost(now);
         }
         let pending = match active.stage {
             Stage::Confirming { id } => Some(id),

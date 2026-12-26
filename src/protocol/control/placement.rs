@@ -27,6 +27,7 @@ struct Choice {
 
 pub(super) struct Reader {
     query: Option<(Message, Instant)>,
+    reread_after_loss: bool,
     next: Instant,
     choice: Option<Choice>,
     alert: bool,
@@ -38,6 +39,7 @@ impl Reader {
     pub fn new(now: Instant, history: &History) -> Self {
         Self {
             query: None,
+            reread_after_loss: false,
             next: now,
             choice: None,
             alert: history.alert,
@@ -75,6 +77,15 @@ impl Reader {
     }
     pub fn refresh(&mut self, now: Instant) {
         self.next = now;
+    }
+    // A routine read already in flight may predate the standby loss. Keep
+    // its correlation and timeout, coalescing losses into one follow-up.
+    pub fn standby_lost(&mut self, now: Instant) {
+        if self.pending() {
+            self.reread_after_loss = true;
+        } else {
+            self.refresh(now);
+        }
     }
     // Placement V1 identifies a logical node. Only a subsequent matching
     // grant followed by the two-party standby proof can clear this warning.
@@ -216,12 +227,16 @@ impl Reader {
         self.query = None;
         self.choice = choice;
         self.alert = alert;
+        if std::mem::take(&mut self.reread_after_loss) && choice.is_some() {
+            next = Some(now);
+        }
         if let Some(at) = next {
             self.next = at;
             if !self.profile_pending {
                 self.failures = 0;
             }
         } else {
+            // A missing or unusable target already requires a delayed read.
             self.retry(now);
         }
         Ok(true)

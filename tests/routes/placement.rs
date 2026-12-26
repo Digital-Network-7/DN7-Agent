@@ -2,6 +2,8 @@
 use super::*;
 #[path = "placement/instance.rs"]
 mod instance;
+#[path = "placement/loss.rs"]
+mod loss;
 use dn7_agent::protocol::Error;
 use dn7_policy::binding::{Binding as Placement, HANDOVER_LEAD, Node};
 use dn7_protocol::placement::v1 as plan;
