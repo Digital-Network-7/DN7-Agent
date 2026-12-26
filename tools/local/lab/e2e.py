@@ -173,7 +173,14 @@ def pair(agent, directory, owner, other):
         check(owner.devices() == [] and other.devices() == [], "unconfirmed enrollment visible")
         confirmed = owner.operation(*args)
         check(confirmed["pairing_id"] == shown["pairing_id"], "confirmed pairing ID")
-        check(child.wait(timeout=10) == 0, "durable Agent binding")
+        check(child.wait(timeout=10) == 0, "pair command completion")
+        local = json.loads((directory / "local.json").read_bytes())
+        saved = json.loads((directory / "binding.json").read_bytes())
+        check(
+            saved == {"installation_id": local["installation_id"], "binding": confirmed["binding"]}
+            and not (directory / "retired").exists(),
+            "durable Agent binding",
+        )
         owner.operation(*args, reject=True)
         return confirmed["binding"]
 

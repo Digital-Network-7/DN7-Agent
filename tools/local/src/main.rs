@@ -8,7 +8,7 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-use tokio::signal::unix::{SignalKind, signal};
+mod foreground;
 
 const HELP: &str = "Usage:
   dn7-agent-local pair AGENT_DIR DEVICE_NAME [--operator-pipe]
@@ -44,9 +44,8 @@ fn show(name: &str, pending: &Pending, pipe: bool) -> Result<(), Error> {
     }.and_then(|_|out.flush()).map_err(|_|Error::Operator)
 }
 
-async fn command() -> Result<(), Error> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    match args.as_slice() {
+async fn command(args: &[std::ffi::OsString]) -> Result<(), Error> {
+    match args {
         [help] if help == "--help" || help == "-h" => {
             println!("{HELP}");
             Ok(())
@@ -93,20 +92,7 @@ async fn command() -> Result<(), Error> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let Ok(mut terminate) = signal(SignalKind::terminate()) else {
-        return ExitCode::FAILURE;
-    };
-    let result = tokio::select! {
-        biased;
-        _=terminate.recv()=>return ExitCode::SUCCESS,
-        _=tokio::signal::ctrl_c()=>return ExitCode::SUCCESS,
-        result=command()=>result,
-    };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("DN7 Agent stopped. {error}");
-            ExitCode::FAILURE
-        }
-    }
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let run = args.first().is_some_and(|mode| mode == "run");
+    foreground::execute(run, command(&args)).await
 }

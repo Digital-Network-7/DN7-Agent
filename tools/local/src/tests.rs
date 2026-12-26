@@ -18,6 +18,9 @@ use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message as Frame;
 use uuid::Uuid;
 
+#[path = "foreground.rs"]
+mod foreground;
+mod interruption;
 mod lab;
 mod routes;
 use lab::*;
