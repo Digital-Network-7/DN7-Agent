@@ -10,6 +10,8 @@ DN7 Agent is an optional Rust program for Linux devices on private networks. The
 
 ## Current scope
 
+The [Linux build and compatibility guide](docs/linux.md) covers static AMD64 and ARM64 builds of the `dn7-agent` diagnostics. No installer, service, update channel or signed release is available yet.
+
 The [coordinator](src/coordinator.rs) handles enrollment and routing decisions in memory. The [Agent V1 client](src/protocol.rs) encodes enrollment, registration and heartbeat requests and validates replies from Server. The separate [loopback integration client](tools/local/README.md) pairs with a local DN7 Server, registers over mutual TLS and receives live revocations. It also supports an explicitly enabled, separately authenticated standby connection. Production credential delivery, non-loopback operation, per-session authorization, remote shells and file transfer remain outside the current scope.
 
 ## Agent V1

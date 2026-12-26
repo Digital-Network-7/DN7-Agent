@@ -10,6 +10,8 @@ DN7 Agent 是可选的 Rust 设备代理，面向内网中的 Linux 设备。本
 
 ## 当前范围
 
+[Linux 构建与兼容性说明](docs/linux.zh-CN.md)介绍 `dn7-agent` 诊断程序的 AMD64 和 ARM64 静态构建。当前尚未提供安装器、常驻服务、更新渠道或签名发布包。
+
 [协调器](src/coordinator.rs)在内存中管理配对状态和路由有效性。[Agent V1 客户端](src/protocol.rs)负责编码配对、注册、心跳及验证 Server 回执。独立的[本机回环联调客户端](tools/local/README.zh-CN.md)可在本地 DN7 Server 上配对、通过双向 TLS 注册并接收主动撤销事件。显式启用后还可建立独立认证的回环待命连接。正式凭据交付、非回环网络、逐次会话授权、远程终端和文件传输仍待后续开发。
 
 ## Agent V1

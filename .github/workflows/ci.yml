@@ -77,3 +77,37 @@ jobs:
         run: python3 -B tools/local/lab/test_ports.py
       - run: cargo test --workspace --frozen
       - run: cargo doc --workspace --no-deps --frozen
+
+  linux:
+    name: Native Linux diagnostics / ${{ matrix.target }}
+    needs: [dependencies, test]
+    if: github.event.repository.visibility == 'public'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare the locked sources and native architecture
+        run: |
+          set -eu
+          test "$(uname -s)" = Linux
+          test "$(uname -m)-unknown-linux-musl" = "$TARGET"
+          sh scripts/core.sh prepare
+          rustc -Vv
+          rustup target add "$TARGET"
+          cargo fetch --locked
+      - name: Exercise the separate loopback TLS client on the host
+        run: cargo test --frozen -p dn7-agent-local
+      - name: Check and run the static diagnostic binary without publishing
+        run: sh scripts/test-linux.sh "$TARGET"
