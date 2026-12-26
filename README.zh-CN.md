@@ -28,7 +28,7 @@ DN7 Agent 是可选的 Rust 设备代理，面向内网中的 Linux 设备。本
 
 ### 按计划待命
 
-已注册的 Agent 可启用[绑定计划 V1](https://github.com/Digital-Network-7/DN7-Core/tree/528e65f9bec2296984e4c6422b2d91b8c98089667254f485361e84e15961856d/contracts/placement/v1/README.zh-CN.md)。分配前、北京时间零点及到期前 48 小时均向 Server 查询时间和设备专属绑定版本。重连必须重新查询，缺少接替节点时告警。拒绝旧计划和本机未核准的节点，新绑定仍须完成两侧路由证明。参见[本地联调](tools/local/README.zh-CN.md#按计划待命)。
+已注册的 Agent 可启用[绑定计划 V1](https://github.com/Digital-Network-7/DN7-Core/tree/2dbc524961e1a287308f1de26ff0aa3ed34e81a6c90555f4feb4d02e80b1d8cf/contracts/placement/v1/README.zh-CN.md)。分配前、北京时间零点及到期前 48 小时均向 Server 查询时间和设备专属绑定版本。重连必须重新查询，缺少接替节点时告警。拒绝旧计划和本机未核准的节点，新绑定仍须完成两侧路由证明。参见[本地联调](tools/local/README.zh-CN.md#按计划待命)。
 
 ## 本机采样
 
@@ -56,7 +56,7 @@ cargo run --frozen --release -- inspect
 
 需要支持 SHA-256 仓库的 Git 和 [rustup](https://rustup.rs/)。[rust-toolchain.toml](rust-toolchain.toml) 固定开发工具链，最低支持 Rust 1.96.0。
 
-首次在仓库根目录联网执行以下命令。[Core 锁文件](core.lock)固定原终端标注标签、Agent V1、待命路由 V1 与绑定计划 V1 的精确提交。`.deps/DN7-Core-528e65f9bec2` 使用独立检出，保留原有目录。[构建脚本](build.rs)在本地核验提交历史、终端和 Agent 契约未变以及工作树干净。
+首次在仓库根目录联网执行以下命令。[Core 锁文件](core.lock)固定原终端标注标签、Agent V1、待命路由 V1 与绑定计划 V1 的精确提交。`.deps/DN7-Core-2dbc524961e1` 使用独立检出，保留原有目录。[构建脚本](build.rs)在本地核验提交历史、终端和 Agent 契约未变以及工作树干净。
 
 ```sh
 sh scripts/core.sh prepare

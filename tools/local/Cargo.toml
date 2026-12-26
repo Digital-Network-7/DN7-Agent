@@ -11,10 +11,10 @@ unsafe_code = "forbid"
 missing_docs = "warn"
 
 [dependencies]
-dn7-policy = { path = "../../.deps/DN7-Core-528e65f9bec2/crates/dn7-policy", features = ["identity"] }
+dn7-policy = { path = "../../.deps/DN7-Core-2dbc524961e1/crates/dn7-policy", features = ["identity"] }
 dn7-agent = { path = "../.." }
-dn7-protocol = { path = "../../.deps/DN7-Core-528e65f9bec2/crates/dn7-protocol" }
-dn7-types = { path = "../../.deps/DN7-Core-528e65f9bec2/crates/dn7-types" }
+dn7-protocol = { path = "../../.deps/DN7-Core-2dbc524961e1/crates/dn7-protocol" }
+dn7-types = { path = "../../.deps/DN7-Core-2dbc524961e1/crates/dn7-types" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
