@@ -53,6 +53,14 @@ impl Reader {
     pub fn hard_stop(&self) -> Option<Instant> {
         self.choice.and_then(|v| v.stop)
     }
+    pub fn write_deadline(&self) -> Option<Instant> {
+        self.query
+            .as_ref()
+            .map(|(_, sent)| *sent + TIMEOUT)
+            .into_iter()
+            .chain(self.hard_stop())
+            .min()
+    }
     pub fn deadline(&self) -> Instant {
         let read = self.query.map_or(self.next, |(_, sent)| sent + TIMEOUT);
         self.hard_stop().map_or(read, |stop| stop.min(read))

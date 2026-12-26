@@ -351,3 +351,14 @@ fn duplicate_or_ambiguous_profiles_are_rejected_before_any_control_read() {
             .is_ok()
     );
 }
+
+#[test]
+fn midnight_only_wakes_the_driver_but_an_outstanding_read_has_a_hard_timeout() {
+    let (mut lab, req, binding) = start(&[pins()]);
+    assert_eq!(lab.session.write_deadline(), Some(lab.start + ms(10_000)));
+    apply(&mut lab, req, binding, MIDNIGHT * 1000 - 1, 5);
+    assert_eq!(lab.session.deadline(), Some(lab.start + ms(6)));
+    assert_eq!(lab.session.write_deadline(), None);
+    let _ = query(&mut lab, 6);
+    assert_eq!(lab.session.write_deadline(), Some(lab.start + ms(10_006)));
+}

@@ -578,3 +578,27 @@ fn a_silent_refresh_cannot_keep_standby_alive() {
             .is_none()
     );
 }
+
+#[test]
+fn renewal_wakes_the_driver_without_expiring_an_inflight_write() {
+    let mut lab = Lab::new();
+    lab.ready();
+    let at = lab.start + ms(29_999);
+    assert_eq!(
+        lab.client.schedule(at).unwrap().status.next_check,
+        Some(lab.start + ms(30_000))
+    );
+    assert_eq!(lab.session.deadline(), Some(lab.start + ms(30_000)));
+    assert_eq!(
+        lab.client.write_deadline(at).unwrap(),
+        lab.start + ms(60_000)
+    );
+    assert_eq!(lab.session.write_deadline(), Some(lab.start + ms(60_000)));
+    lab.refresh();
+    // The response timeout is a hard limit. The refresh never extends liveness.
+    assert_eq!(
+        lab.client.write_deadline(at + ms(1)).unwrap(),
+        lab.start + ms(40_000)
+    );
+    assert!(lab.client.write_deadline(lab.start + ms(90_000)).is_err());
+}

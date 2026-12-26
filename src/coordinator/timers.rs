@@ -37,11 +37,30 @@ impl Agent {
         Ok(())
     }
 
+    // Exclude soft wakeups (refresh, retry) but keep every exclusive
+    // response, registration and lease deadline on this generation.
+    pub(crate) fn write_deadline(&self) -> Option<Instant> {
+        let mut bound = match self.server {
+            Server::Connecting { until, .. } | Server::Online { until, .. } => until,
+            _ => return None,
+        };
+        if let Some(request) = self.pending {
+            bound = bound.min(request.deadline());
+        }
+        if let Some(standby) = &self.standby {
+            bound = bound.min(standby.until);
+            if let Phase::Registering { until, .. } = standby.phase {
+                bound = bound.min(until);
+            }
+        }
+        Some(bound)
+    }
+
     /// Process timeouts before observing status. An old status snapshot never
     /// authorizes new work. Check again after wakeup and before dispatch.
     pub fn status(&mut self, now: Instant) -> Result<Status> {
         self.advance(now)?;
-        let mut next = None;
+        let mut next = self.write_deadline();
         let mut timer = |at| next = Some(next.map_or(at, |deadline: Instant| deadline.min(at)));
 
         let enrollment = match self.identity {
@@ -64,38 +83,24 @@ impl Agent {
                 }
                 Presence::Offline
             }
-            Server::Connecting { until, .. } => {
-                timer(until);
-                Presence::Unknown
-            }
-            Server::Online { until, .. } => {
-                timer(until);
-                Presence::Online
-            }
+            Server::Connecting { .. } => Presence::Unknown,
+            Server::Online { .. } => Presence::Online,
         };
         if let Some(at) = self.route_retry_at {
             timer(at);
         }
-        if let Some(request) = &self.pending {
-            timer(request.sent + RESPONSE_LIMIT);
-        }
         let mut ready = None;
         let mut refresh_due = false;
         let relay = if let Some(s) = &self.standby {
-            timer(s.until);
-            match s.phase {
-                Phase::Registering { until, .. } => timer(until),
-                Phase::Ready => {
-                    ready = Some(s.key);
-                    if self.pending.is_none() {
-                        if s.refresh_at > now {
-                            timer(s.refresh_at);
-                        } else {
-                            refresh_due = true;
-                        }
+            if matches!(s.phase, Phase::Ready) {
+                ready = Some(s.key);
+                if self.pending.is_none() {
+                    if s.refresh_at > now {
+                        timer(s.refresh_at);
+                    } else {
+                        refresh_due = true;
                     }
                 }
-                _ => {}
             }
             s.link()
         } else if self.unavailable {

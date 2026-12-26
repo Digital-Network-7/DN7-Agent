@@ -237,7 +237,7 @@ impl Routes {
             .chain(
                 self.placement
                     .as_ref()
-                    .and_then(placement::Reader::hard_stop),
+                    .and_then(placement::Reader::write_deadline),
             )
             .min()
     }

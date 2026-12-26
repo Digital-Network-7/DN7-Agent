@@ -90,6 +90,14 @@ impl Client {
         })
     }
 
+    /// Exclusive hard bound for a control write, independent of routine wakeups.
+    /// Also enforce the active route's write bound if standby is enabled.
+    pub fn write_deadline(&mut self, now: Instant) -> Result<Instant> {
+        let state = self.schedule(now)?;
+        state.attempt.ok_or(Error::Expired)?;
+        self.agent.write_deadline().ok_or(Error::Expired)
+    }
+
     /// Begin one connection to Server. Associate the returned handle with the
     /// transport itself, including any outstanding handshake, until it closes.
     pub fn register(&mut self, now: Instant) -> Result<(local::Registration, Vec<u8>)> {

@@ -221,11 +221,8 @@ async fn exchange(
     let mut observer = None;
     let mut route: Option<standby::Runtime<'_>> = None;
     let until = client
-        .schedule(Instant::now())
-        .map_err(protocol_error)?
-        .status
-        .next_check
-        .ok_or(Error::Timeout)?;
+        .write_deadline(Instant::now())
+        .map_err(protocol_error)?;
     socket
         .send(request, until.min(Instant::now() + IO_LIMIT))
         .await?;
@@ -270,7 +267,9 @@ async fn exchange(
                 let now=Instant::now();
                 if now>=expires {continue}
                 let bytes=client.heartbeat(attempt,sample,now).map_err(protocol_error)?;
-                socket.send(bytes,expires.min(now+IO_LIMIT)).await?;
+                let control = client.write_deadline(now).map_err(protocol_error)?;
+                let route_limit = route.as_ref().and_then(|rt| rt.state.write_deadline());
+                socket.send(bytes, standby::send_limit(now,control,route_limit)).await?;
                 continue;
             }
         };

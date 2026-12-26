@@ -23,7 +23,7 @@ pub(super) struct Runtime<'a> {
     link: Link<'a>,
 }
 
-fn send_limit(now: Instant, control: Instant, route: Option<Instant>) -> Instant {
+pub(super) fn send_limit(now: Instant, control: Instant, route: Option<Instant>) -> Instant {
     let until = control.min(now + IO_LIMIT);
     route.map_or(until, |bound| until.min(bound))
 }
@@ -108,12 +108,7 @@ impl<'a> Runtime<'a> {
         };
         if let Some(bytes) = message {
             let now = Instant::now();
-            let until = client
-                .schedule(now)
-                .map_err(protocol_error)?
-                .status
-                .next_check
-                .ok_or(Error::Timeout)?;
+            let until = client.write_deadline(now).map_err(protocol_error)?;
             let deadline = send_limit(now, until, self.state.write_deadline());
             server.send(bytes, deadline).await?;
         }
