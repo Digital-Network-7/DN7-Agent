@@ -213,6 +213,56 @@ async fn owner_approval_authentication_reporting_and_live_revocation() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn a_pending_heartbeat_only_retires_on_matching_control_revocation() {
+    let f = Fixture::new();
+    let binding = approved(&f).await;
+    for expected in [Error::Refused, Error::Protocol, Error::Revoked] {
+        let local = Local::open(&f.agent(), Role::Control).unwrap();
+        assert_eq!(local.binding().unwrap(), binding.try_into().unwrap());
+        let (listener, endpoint) = channel(&local, Role::Control).await;
+        let server = async {
+            if expected == Error::Refused {
+                // A disconnect must leave the binding available for retry.
+                let (first, _) = routes::registered(&f, &listener).await;
+                drop(first);
+            }
+            let (mut socket, mut control) = routes::registered(&f, &listener).await;
+            let request = receive(&mut socket, Direction::ControlRequest).await;
+            assert!(matches!(request.body, Body::Heartbeat(_)));
+            if expected == Error::Refused {
+                let denied = wire::Failure {
+                    code: wire::FailureCode::Denied,
+                    retry_after_ms: None,
+                };
+                send(&mut socket, Body::ControlError(denied), Some(&request)).await;
+            } else {
+                if expected == Error::Protocol {
+                    control.control_id = Uuid::new_v4().to_string().parse().unwrap();
+                }
+                send(&mut socket, Body::Revoked(control), None).await;
+            }
+            let _ = socket.next().await;
+        };
+        let client = monitor(&local, &endpoint, false, None, |_| {});
+        let ((), result) = timeout(Duration::from_secs(10), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+        assert_eq!(result, Err(expected));
+        drop(local);
+        assert_eq!(
+            f.agent().join("retired").exists(),
+            expected == Error::Revoked
+        );
+    }
+    assert!(matches!(
+        Local::open(&f.agent(), Role::Control),
+        Err(Error::Revoked)
+    ));
+}
+
 #[test]
 fn separate_roles_atomic_metadata_and_private_directories() {
     let f = Fixture::new();

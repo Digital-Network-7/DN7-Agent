@@ -23,7 +23,7 @@ async fn standby_listener(f: &Fixture) -> TcpListener {
     listener
 }
 
-async fn registered(f: &Fixture, listener: &TcpListener) -> (Peer, wire::Control) {
+pub(super) async fn registered(f: &Fixture, listener: &TcpListener) -> (Peer, wire::Control) {
     let mut socket = f.accept(listener, Role::Control).await;
     let req = receive(&mut socket, Direction::ControlRequest).await;
     let Body::Register(reg) = &req.body else {
