@@ -92,14 +92,7 @@ impl Disk {
         if !(1..=limit as u64).contains(&len) {
             return Err(Error::Storage);
         }
-        let mut bytes = Vec::with_capacity(len as usize);
-        file.take(len + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Error::Storage)?;
-        if bytes.len() as u64 != len {
-            return Err(Error::Storage);
-        }
-        Ok(bytes)
+        read_bytes(file, len as usize)
     }
 
     #[cfg(test)]
@@ -149,4 +142,26 @@ impl Disk {
         self.boundary()?;
         Ok(())
     }
+}
+
+fn read_bytes(mut file: impl Read, len: usize) -> Result<Vec<u8>> {
+    // A read must never implicitly grow a large buffer on a changing file.
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len).map_err(|_| Error::Memory)?;
+    bytes.resize(len, 0);
+    file.read_exact(&mut bytes).map_err(|_| Error::Storage)?;
+    if file.read(&mut [0]).map_err(|_| Error::Storage)? != 0 {
+        return Err(Error::Storage);
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+#[test]
+fn bounded_reads_reject_failed_allocations_and_growing_or_shrinking_files() {
+    let data = &b"abc"[..];
+    assert_eq!(read_bytes(data, usize::MAX), Err(Error::Memory));
+    assert_eq!(read_bytes(data, 2), Err(Error::Storage));
+    assert_eq!(read_bytes(data, 4), Err(Error::Storage));
+    assert_eq!(read_bytes(data, 3).unwrap(), data);
 }

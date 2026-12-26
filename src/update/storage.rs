@@ -1,5 +1,10 @@
 //! Private, inert release packages. No external paths are derived from bytes.
 mod disk;
+mod gate;
+mod trial;
+pub use gate::{Admission, Work};
+use trial::Probe;
+pub use trial::{Failure, Health, Progress, Trial};
 
 use super::*;
 use disk::Disk;
@@ -8,6 +13,24 @@ use std::path::Path;
 
 const STATE: &str = "release-state";
 const NEXT: &str = "release-next";
+
+/// An authenticated in-memory image. This library never executes it.
+pub struct Image {
+    release: Release,
+    package: Vec<u8>,
+}
+
+impl Image {
+    /// Signed version and build information.
+    pub fn release(&self) -> Release {
+        self.release
+    }
+
+    /// The same bytes checked during authentication, without reopening a path.
+    pub fn image(&self) -> &[u8] {
+        &self.package[self.package.len() - self.release.length..]
+    }
+}
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -25,12 +48,13 @@ impl Record {
         }
     }
 
-    fn verify(self, disk: &Disk, trust: &Trust) -> Result<Release> {
-        let release = trust.authenticate(&disk.read(self.name(), MAX_PACKAGE_BYTES)?)?;
+    fn verify(self, disk: &Disk, trust: &Trust) -> Result<Image> {
+        let package = disk.read(self.name(), MAX_PACKAGE_BYTES)?;
+        let release = trust.authenticate(&package)?;
         if release.digest != self.digest {
             return Err(Error::Storage);
         }
-        Ok(release)
+        Ok(Image { release, package })
     }
 }
 
@@ -43,6 +67,10 @@ struct State {
     trial: Option<Record>,
     highest: u64,
     trusted: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    floor: Option<[u16; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failure: Option<Failure>,
 }
 
 impl State {
@@ -56,6 +84,11 @@ impl State {
         if value.format != 1
             || value.highest == 0
             || value.trusted <= 0
+            || value.previous.is_some() && value.trial.is_some()
+            || value
+                .previous
+                .or(value.trial)
+                .is_some_and(|r| r.secondary == value.current.secondary)
             || serde_json::to_vec(&value).map_err(|_| Error::Storage)? != raw
         {
             return Err(Error::Storage);
@@ -79,6 +112,9 @@ pub struct Slots {
     pub(super) disk: Disk,
     trust: Trust,
     state: State,
+    gate: Admission,
+    probe: Option<Probe>,
+    uncertain: bool,
 }
 
 impl Slots {
@@ -101,9 +137,11 @@ impl Slots {
             trial: None,
             highest: release.build,
             trusted: clock.admission(release)?,
+            floor: None,
+            failure: None,
         };
         state.persist(&disk)?;
-        Ok(Self { disk, trust, state })
+        Ok(Self::loaded(disk, trust, state))
     }
 
     /// Reopen only a verified baseline. The validity window restricts new
@@ -111,18 +149,38 @@ impl Slots {
     pub fn open(path: &Path, trust: Trust) -> Result<Self> {
         let disk = Disk::open(path, false)?;
         let state = State::read(&disk)?;
-        let slots = Self { disk, trust, state };
+        let slots = Self::loaded(disk, trust, state);
         slots.current()?;
         Ok(slots)
     }
 
     /// Reauthenticate the known good package and its exact persisted identity.
     pub fn current(&self) -> Result<Release> {
-        if State::read(&self.disk)? != self.state {
+        Ok(self.confirmed()?.release)
+    }
+
+    fn loaded(disk: Disk, trust: Trust, state: State) -> Self {
+        Self {
+            disk,
+            trust,
+            state,
+            gate: Admission::closed(),
+            probe: None,
+            uncertain: false,
+        }
+    }
+
+    fn ensure_state(&self) -> Result<()> {
+        if self.uncertain || State::read(&self.disk)? != self.state {
             return Err(Error::Storage);
         }
+        Ok(())
+    }
+
+    fn confirmed(&self) -> Result<Image> {
+        self.ensure_state()?;
         let current = self.state.current.verify(&self.disk, &self.trust)?;
-        if current.build > self.state.highest {
+        if current.release.build > self.state.highest {
             return Err(Error::Storage);
         }
         Ok(current)
@@ -130,6 +188,13 @@ impl Slots {
 
     fn check(&self, candidate: Release, current: Release, clock: Reference) -> Result<i64> {
         candidate.upgrade_from(current, self.state.highest)?;
+        if self
+            .state
+            .floor
+            .is_some_and(|floor| candidate.version < floor)
+        {
+            return Err(Error::Downgrade);
+        }
         let utc = clock.admission(candidate)?;
         if utc < self.state.trusted {
             return Err(Error::Time);
@@ -140,7 +205,7 @@ impl Slots {
     /// Verify and stage a package privately. This operation alone never
     /// selects a new release or changes the highest attempted build.
     pub fn stage(&mut self, package: &[u8], clock: Reference) -> Result<Release> {
-        if self.state.trial.is_some() {
+        if self.probe.is_some() {
             return Err(Error::Busy);
         }
         let candidate = self.trust.verify(package, clock)?;

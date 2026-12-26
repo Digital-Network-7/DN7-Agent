@@ -1,4 +1,4 @@
-# Offline release verification
+# Offline Agent updates and recovery
 
 English · [简体中文](updates.zh-CN.md)
 
@@ -23,3 +23,15 @@ Agent V1 requires three canonical decimal version components in the range 0–65
 The trusted supervisor supplies a dedicated empty directory below a trusted parent for [`Slots::provision`](../src/update/storage.rs), with an already healthy, signed baseline. Never point the store at identities, user data or service configuration. The directory must belong to the effective user with mode 0700. Only one update owner can hold the directory lock. Files use fixed names and mode 0600. Symbolic links, hard links and unrelated files at provisioning are refused.
 
 Staging requires the candidate size plus 4 MiB free. Writes use an exclusive temporary file, file sync, same-directory rename and directory sync. Staging leaves the confirmed selection untouched. Reopening authenticates the confirmed package even after its release window closes. Missing or damaged state requires operator recovery and cannot trigger automatic setup. The state checksum detects damage. Defending against replacement of the entire directory by its owner requires an independent trusted record of the highest accepted build.
+
+## Trial and recovery
+
+The [supervisor API](../src/update/storage/trial.rs) returns verified bytes. It does not launch a candidate, monitor a service or issue credentials. A future independent supervisor must perform these steps.
+
+1. Open the store and validate the selected installation, identity and authorization. Check for untracked operations before calling `confirm_idle`. The [admission gate](../src/update/storage/gate.rs) starts closed. Hold a guard from `admission().enter()` for every session and transfer through cleanup and any uncertain writes. Keep heartbeat processing independent.
+2. Stage on a dedicated worker. A failed reservation for a bounded file buffer aborts the read. `activate` checks the expected release, storage, time and both packages again. An atomic check only closes admission when there are zero guards. A concurrent session either wins admission or immediately receives a busy result. No session waits on update storage.
+3. Keep the returned trial ticket private. Use `selected` for the authenticated candidate bytes. Independently check the actual process, build, configuration and local responsiveness. Submit observations to `observe` and wake it by the 30-second deadline even if no event arrives. Never accept the candidate's own success report. Two ready observations of the same process at least five seconds apart can confirm it. A readiness gap restarts that interval. Peer reachability alone does not decide local health.
+4. On failure, timeout, process change or invalid time, recover the confirmed package. After supervisor restart, a pending trial has no live ticket and immediately selects the verified baseline, even offline. An uncertain commit requires a fresh open before determining its result. An authorized `rollback` can select the verified previous package once while idle. Recovery preserves the highest attempted build and the highest confirmed version.
+5. Recheck the selected installation and current authorization before reopening admission. A restored image must never restore revoked credentials, sessions or stale permissions.
+
+The [tests](../src/update/tests/storage/trial.rs) inject interrupted writes, reopen real temporary stores and race admission against switching. Hardware power loss, process supervision and integration with real identity checks still require isolated system tests.

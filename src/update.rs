@@ -8,7 +8,7 @@ mod manifest;
 #[cfg(unix)]
 mod storage;
 #[cfg(unix)]
-pub use storage::Slots;
+pub use storage::{Admission, Failure, Health, Image, Progress, Slots, Trial, Work};
 
 use dn7_types::UtcTimestamp;
 use ed25519_dalek::VerifyingKey;
@@ -49,9 +49,15 @@ pub enum Error {
     /// Available storage cannot cover staging and the recovery reserve.
     #[error("insufficient space for release")]
     Space,
+    /// A bounded file buffer could not be reserved.
+    #[error("insufficient memory for release")]
+    Memory,
     /// Unsafe permissions, an invalid record or an uncertain write.
     #[error("cannot verify release storage")]
     Storage,
+    /// The requested image or trial was superseded.
+    #[error("release operation is stale")]
+    Stale,
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -73,6 +79,7 @@ pub struct Release {
     build: u64,
     channel: Channel,
     digest: [u8; 32],
+    length: usize,
     issued: UtcTimestamp,
     expires: UtcTimestamp,
 }

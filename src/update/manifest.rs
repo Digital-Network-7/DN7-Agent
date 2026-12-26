@@ -104,6 +104,7 @@ impl Trust {
             build: m.build,
             channel: m.channel,
             digest: digest.into(),
+            length: image.len(),
             issued: m.issued_at,
             expires: m.expires_at,
         })

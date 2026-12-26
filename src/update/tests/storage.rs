@@ -3,6 +3,8 @@ use std::fs;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+mod trial;
+
 struct Temp(PathBuf);
 
 impl Temp {
