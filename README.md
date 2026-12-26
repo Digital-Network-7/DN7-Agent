@@ -28,7 +28,7 @@ With [route V1](https://github.com/Digital-Network-7/DN7-Core/tree/da2a7755dfe41
 
 ### Scheduled standby
 
-A registered Agent can opt into [placement V1](https://github.com/Digital-Network-7/DN7-Core/tree/ecad31ce306ed0b47df240f4540959d06b6646f2a6e19fc35747881f3409808e/contracts/placement/v1). It reads Server time and a device-scoped revision before allocation, at Beijing midnight and at the 48-hour handover boundary. Reconnects start with a fresh read. A missing successor raises a warning. The device refuses stale plans and cannot dial an unapproved peer. A new binding still needs both route proofs. See the [loopback exercise](tools/local/README.md#scheduled-placement).
+A registered Agent can opt into [placement V1](https://github.com/Digital-Network-7/DN7-Core/tree/528e65f9bec2296984e4c6422b2d91b8c98089667254f485361e84e15961856d/contracts/placement/v1). It reads Server time and a device-scoped revision before allocation, at Beijing midnight and at the 48-hour handover boundary. Reconnects start with a fresh read. A missing successor raises a warning. The device refuses stale plans and cannot dial an unapproved peer. A new binding still needs both route proofs. See the [loopback exercise](tools/local/README.md#scheduled-placement).
 
 ## Local host check
 
@@ -56,7 +56,7 @@ The [fixture suite](tests/metrics.rs) covers resets, clock boundaries, input siz
 
 Use Git with SHA-256 repository support and [rustup](https://rustup.rs/). The development toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml). Rust 1.96.0 is the minimum supported version.
 
-Run these commands once from the repository root with network access. The [Core lock](core.lock) pins the original annotated terminal tag and the Agent, route and placement V1 revisions. A separate checkout under `.deps/DN7-Core-ecad31ce306e` preserves earlier checkouts. The [build script](build.rs) verifies their ancestry, unchanged terminal and Agent contracts and a clean tree.
+Run these commands once from the repository root with network access. The [Core lock](core.lock) pins the original annotated terminal tag and the Agent, route and placement V1 revisions. A separate checkout under `.deps/DN7-Core-528e65f9bec2` preserves earlier checkouts. The [build script](build.rs) verifies their ancestry, unchanged terminal and Agent contracts and a clean tree.
 
 ```sh
 sh scripts/core.sh prepare

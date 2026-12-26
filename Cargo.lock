@@ -276,6 +276,7 @@ name = "dn7-agent-local"
 version = "0.1.0"
 dependencies = [
  "dn7-agent",
+ "dn7-policy",
  "dn7-protocol",
  "dn7-types",
  "futures-util",
@@ -300,6 +301,7 @@ dependencies = [
  "dn7-types",
  "serde",
  "thiserror",
+ "x509-parser",
 ]
 
 [[package]]

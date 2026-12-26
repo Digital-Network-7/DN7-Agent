@@ -9,15 +9,16 @@ fail() {
 }
 
 case "$*" in
-    prepare|check) ;;
-    *) echo "usage: sh scripts/core.sh prepare|check" >&2; exit 2 ;;
+    prepare|check|verified-path) ;;
+    *) echo "usage: sh scripts/core.sh prepare|check|verified-path" >&2; exit 2 ;;
 esac
 
 # The lock is data. Accept only the pinned fields, with full SHA-256 IDs.
 repo=https://github.com/Digital-Network-7/DN7-Core.git
 tag=v0.1.0-rc.1
 ref=refs/tags/$tag
-core=.deps/DN7-Core-ecad31ce306e
+core=$(sed -n 's@^dn7-protocol = { path = "\(\.deps/DN7-Core-[a-f0-9]*\)/crates/dn7-protocol" }$@\1@p' Cargo.toml)
+[ "${#core}" -eq 27 ] || fail "expected a single versioned Core workspace dependency"
 [ -f core.lock ] && [ ! -L core.lock ] || fail "missing or invalid core.lock"
 base=$(sed -n 's/^commit=//p' core.lock)
 agent=$(sed -n 's/^agent_commit=//p' core.lock)
@@ -61,6 +62,8 @@ check_tag() {
         fail "policy revision is absent from fetched main history"
     git -C "$1" cat-file -e "$policy:crates/dn7-policy/src/lib.rs" ||
         fail "missing policy library"
+    git -C "$1" cat-file -e "$policy:scripts/check-consumer.sh" ||
+        fail "missing manifest check"
     git -C "$1" cat-file -e "$policy:crates/dn7-protocol/src/placement/v1.rs" ||
         fail "missing placement protocol"
     git -C "$1" diff --quiet --no-ext-diff "$commit" "$policy" -- \
@@ -98,7 +101,7 @@ if [ "$1" = prepare ]; then
         mkdir -p .deps
         work=$(mktemp -d .deps/.prepare.XXXXXXXX)
         trap 'rm -rf "$work"' EXIT
-        candidate=$work/DN7-Core-ecad31ce306e
+        candidate=$work/${core##*/}
         git init --quiet --object-format=sha256 "$candidate"
         git -C "$candidate" remote add origin "$repo"
         git -C "$candidate" fetch --quiet --no-tags origin "$ref:$ref" refs/heads/main:refs/remotes/origin/main
@@ -111,4 +114,10 @@ if [ "$1" = prepare ]; then
     fi
 fi
 check_tree "$core"
+sh "$core/scripts/check-consumer.sh" "$policy" "$core" Cargo.toml dependencies dn7-protocol dn7-policy dn7-types
+sh "$core/scripts/check-consumer.sh" "$policy" "$core" tools/local/Cargo.toml dependencies dn7-protocol dn7-policy dn7-types
+if [ "$1" = verified-path ]; then
+    printf '%s\n' "$core"
+    exit 0
+fi
 printf 'Core %s terminal baseline, Agent V1 and route V1 and policy verified at %s\n' "$tag" "$policy"

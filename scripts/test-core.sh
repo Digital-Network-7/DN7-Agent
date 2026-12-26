@@ -7,8 +7,10 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/dn7-agent-core.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/scripts" "$work/.deps"
 cp scripts/core.sh "$work/scripts/"
-cp core.lock "$work/"
-core=.deps/DN7-Core-ecad31ce306e
+cp core.lock Cargo.toml "$work/"
+mkdir -p "$work/tools/local"
+cp tools/local/Cargo.toml "$work/tools/local/"
+core=$(sed -n 's@^dn7-protocol = { path = "\(\.deps/DN7-Core-[a-f0-9]*\)/crates/dn7-protocol" }$@\1@p' Cargo.toml)
 cp -R "$core" "$work/.deps/"
 cd "$work"
 must_refuse() {
@@ -18,6 +20,14 @@ must_refuse() {
     fi
 }
 sh scripts/core.sh check
+cp Cargo.toml initial.toml
+sed '/^dn7-policy =/s/DN7-Core-[a-f0-9]*/DN7-Core-000000000001/' initial.toml >Cargo.toml
+must_refuse "mixed Core paths"
+cp initial.toml Cargo.toml
+cp tools/local/Cargo.toml tool.toml
+sed '/^dn7-types =/s/DN7-Core-[a-f0-9]*/DN7-Core-000000000001/' tool.toml >tools/local/Cargo.toml
+must_refuse "mixed tool paths"
+cp tool.toml tools/local/Cargo.toml
 cp core.lock initial.lock
 printf 'extra_field=1\n' >>core.lock
 must_refuse "unexpected lock metadata"

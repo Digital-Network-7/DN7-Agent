@@ -10,9 +10,11 @@ fn wall(offset: i64) -> UtcTimestamp {
     UtcTimestamp::from_unix_millis(1_800_000_000_000 + offset).unwrap()
 }
 fn example() -> wire::Pending {
-    let raw = include_bytes!(
-        "../.deps/DN7-Core-ecad31ce306e/contracts/agent/v1/fixtures/valid/enrollment-reply.pending.json"
-    );
+    let raw = include_bytes!(concat!(
+        "../",
+        env!("DN7_VERIFIED_CORE"),
+        "/contracts/agent/v1/fixtures/valid/enrollment-reply.pending.json"
+    ));
     let Body::PairingPending(details) = wire::decode(EnrollmentReply, raw).unwrap().body else {
         panic!()
     };
@@ -34,9 +36,11 @@ fn pending(t: Instant, expires: i64) -> AwaitingOwner {
     attempt.pending(&bytes, t, wall(0)).unwrap()
 }
 fn binding() -> wire::Bound {
-    let raw = include_bytes!(
-        "../.deps/DN7-Core-ecad31ce306e/contracts/agent/v1/fixtures/valid/enrollment-reply.bound.json"
-    );
+    let raw = include_bytes!(concat!(
+        "../",
+        env!("DN7_VERIFIED_CORE"),
+        "/contracts/agent/v1/fixtures/valid/enrollment-reply.bound.json"
+    ));
     let Body::PairingBound(bound) = wire::decode(EnrollmentReply, raw).unwrap().body else {
         panic!()
     };

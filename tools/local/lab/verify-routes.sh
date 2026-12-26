@@ -19,7 +19,7 @@ esac
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 CARGO_NET_OFFLINE=true
-(cd "$agent" && sh scripts/core.sh check)
+verified=$(cd "$agent" && sh scripts/core.sh verified-path)
 work=$(mktemp -d "${TMPDIR:-/tmp}/dn7-route-build.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' INT TERM HUP
@@ -36,7 +36,7 @@ prepare_source() (
     mkdir -p "$destination/.deps"
     git -C "$source_dir" archive --format=tar -o "$destination/source.tar" "$commit"
     tar -xf "$destination/source.tar" -C "$destination"
-    cp -R "$agent/.deps/DN7-Core-ecad31ce306e" "$destination/.deps/$core_name"
+    cp -R "$agent/$verified" "$destination/.deps/$core_name"
     # Reproduce the historical Server and Relay pair from the immutable
     # route baseline in this private copy. Never change the active checkout.
     baseline=$(sed -n 's/^route_commit=//p' "$agent/core.lock")
