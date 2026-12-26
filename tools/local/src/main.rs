@@ -79,6 +79,7 @@ async fn command() -> Result<(), Error> {
                 Notice::StandbyRefreshed => eprintln!("Standby lease refreshed."),
                 Notice::PlacementWarning => eprintln!("Standby replacement needs attention."),
                 Notice::PlacementRestored => eprintln!("Standby placement restored."),
+                Notice::StandbyCredentialsUnavailable => eprintln!("Standby profile inactive. Check its certificate dates and reprovision before restart."),
                 Notice::StandbyUnavailable => eprintln!("Standby unavailable."),
             })
             .await

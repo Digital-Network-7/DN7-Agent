@@ -93,6 +93,9 @@ fn validate(cert: &X509Certificate<'_>, role: Purpose<'_>) -> Result<Lifetime> {
         return Err(Error::Configuration);
     }
     let validity = cert.validity();
+    if validity.not_before >= validity.not_after {
+        return Err(Error::Configuration);
+    }
     Lifetime::new(
         date(validity.not_before.timestamp())?,
         date(validity.not_after.timestamp())?,

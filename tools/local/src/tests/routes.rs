@@ -10,6 +10,8 @@ use tokio_tungstenite::{
     tungstenite::handshake::server::{Request, Response},
 };
 
+mod expiry;
+
 const LIMIT: Duration = Duration::from_secs(10);
 
 async fn standby_listener(f: &Fixture) -> TcpListener {
@@ -255,7 +257,7 @@ async fn trusted_ca_with_wrong_pinned_leaf_receives_no_websocket_request() {
             let mut buf = [0; 1];
             assert!(!matches!(tls.read(&mut buf).await, Ok(1..)));
         };
-        let ((), result) = tokio::join!(relay, cfg.endpoint.connect());
+        let ((), result) = tokio::join!(relay, cfg.endpoint.as_ref().unwrap().connect());
         assert!(matches!(result, Err(Error::Tls)));
     })
     .await

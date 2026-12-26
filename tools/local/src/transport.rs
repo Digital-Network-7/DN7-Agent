@@ -62,8 +62,12 @@ impl Endpoint {
         }
     }
 
+    pub fn standby_address(addr: SocketAddrV4) -> bool {
+        *addr.ip() == Ipv4Addr::LOCALHOST && addr.port() != 0
+    }
+
     pub fn standby(addr: SocketAddrV4, identity: Identity, expected_leaf: Vec<u8>) -> Result<Self> {
-        if *addr.ip() != Ipv4Addr::LOCALHOST || addr.port() == 0 || expected_leaf.is_empty() {
+        if !Self::standby_address(addr) || expected_leaf.is_empty() {
             return Err(Error::Configuration);
         }
         Ok(Self {

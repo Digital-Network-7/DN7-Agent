@@ -44,6 +44,10 @@ The [route protocol](https://github.com/Digital-Network-7/DN7-Core/tree/da2a7755
 
 ## Scheduled placement
 
+With scheduled placement, each provisioned standby uses its own certificate window. At registration the client excludes any profile with an inactive CA, peer or pinned leaf and reports a generic certificate warning. If none qualify it still registers, sends heartbeats, samples when enabled and honors revocation. No excluded endpoint can receive a ticket or start a dial. After replacing local trust files, restart the lab client to load them.
+
+Malformed configuration, reused keys, wrong roles, mismatched private keys and non-loopback destinations still fail closed. Legacy explicit single-endpoint operation keeps its original credential lifetime bound. This check does not add dynamic trust distribution or grant forwarding.
+
 Upgrade Server to [placement support](https://github.com/Digital-Network-7/DN7-Server/commit/13e9f55e4179590da8329356c87307b49198895c591edf3b9646c311b374266f) or later first. The historical lab above remains compatible. Use the current local binaries to exercise one scheduled device alongside a legacy one.
 
 ```sh

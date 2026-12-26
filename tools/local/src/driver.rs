@@ -97,6 +97,8 @@ pub enum Notice {
     StandbyRefreshed,
     /// No current standby. Device registration may still be healthy.
     StandbyUnavailable,
+    /// One or more scheduled bundles have an inactive certificate window.
+    StandbyCredentialsUnavailable,
     /// A replacement is missing, unavailable or not locally approved.
     PlacementWarning,
     /// A complete usable placement was received after a warning.
@@ -125,12 +127,11 @@ pub async fn run_with_options(
     let standby = routes.then(|| local.standby()).transpose()?;
     // Scheduled standby profiles each have their own validity bounds.
     // A retired endpoint cannot shorten a healthy registration.
-    let valid = standby
-        .as_ref()
-        .filter(|plan| !plan.placement)
-        .map_or(endpoint.valid(), |plan| {
-            endpoint.valid().intersect(plan.endpoint.valid())
-        });
+    let mut valid = endpoint.valid();
+    if let Some(plan) = standby.as_ref().filter(|p| !p.placement) {
+        let relay = plan.endpoint.as_ref().ok_or(Error::Credentials)?;
+        valid = valid.intersect(relay.valid());
+    }
     valid
         .during(monitor(
             &local,
@@ -309,12 +310,22 @@ async fn exchange(
                 }
                 if let Some(plan) = config {
                     let state = if plan.placement {
-                        client.scheduled_routes(attempt, &plan.profiles(), now)
+                        let profiles = plan.profiles();
+                        if profiles.len() != plan.configured() {
+                            notify(Notice::StandbyCredentialsUnavailable);
+                        }
+                        if profiles.is_empty() {
+                            notify(Notice::StandbyUnavailable);
+                            None
+                        } else {
+                            Some(client.scheduled_routes(attempt, &profiles, now))
+                        }
                     } else {
-                        client.routes(attempt, plan.pins, now)
+                        Some(client.routes(attempt, plan.pins, now))
                     }
+                    .transpose()
                     .map_err(protocol_error)?;
-                    route = Some(standby::Runtime::new(state, plan));
+                    route = state.map(|state| standby::Runtime::new(state, plan));
                 }
                 notify(Notice::Registered);
             }

@@ -61,23 +61,31 @@ pub(super) struct Identity {
 
 pub(super) struct Standby {
     pub pins: PinnedRelay,
-    pub endpoint: Endpoint,
+    pub endpoint: Option<Endpoint>,
     pub placement: bool,
-    others: Vec<(PinnedRelay, Endpoint)>,
+    others: Vec<(PinnedRelay, Option<Endpoint>)>,
 }
 
 impl Standby {
     pub fn profiles(&self) -> Vec<PinnedRelay> {
-        std::iter::once(self.pins)
-            .chain(self.others.iter().map(|v| v.0))
+        std::iter::once((self.pins, self.endpoint.as_ref()))
+            .chain(self.others.iter().map(|v| (v.0, v.1.as_ref())))
+            .filter_map(|(pins, endpoint)| endpoint.filter(|e| e.valid().live()).map(|_| pins))
             .collect()
+    }
+
+    pub fn configured(&self) -> usize {
+        1 + self.others.len()
     }
 
     pub fn lookup(&self, peer: PinnedRelay) -> Option<&Endpoint> {
         if self.pins == peer {
-            return Some(&self.endpoint);
+            return self.endpoint.as_ref();
         }
-        self.others.iter().find(|v| v.0 == peer).map(|v| &v.1)
+        self.others
+            .iter()
+            .find(|v| v.0 == peer)
+            .and_then(|v| v.1.as_ref())
     }
 }
 
@@ -224,6 +232,11 @@ impl Local {
             distinct.distinct(&self.read(name)?)?;
         }
         let (pins, endpoint) = self.profile(&self.dir, &route, &mut distinct)?;
+        // Legacy single-Relay mode explicitly binds the process lifetime
+        // to that endpoint. Only scheduled profiles may be quarantined.
+        if !route.placement && endpoint.is_none() {
+            return Err(Error::Credentials);
+        }
         let mut others = Vec::with_capacity(route.alternates.len());
         let mut approved = vec![pins];
         for id in route.alternates {
@@ -269,10 +282,10 @@ impl Local {
         dir: &File,
         route: &RouteConfig,
         distinct: &mut RoleSet,
-    ) -> Result<(PinnedRelay, Endpoint)> {
+    ) -> Result<(PinnedRelay, Option<Endpoint>)> {
         let read = |name: &str| bytes(&open_file(dir, name)?);
         let addr: SocketAddrV4 = route.standby.parse().map_err(|_| Error::Configuration)?;
-        if addr.to_string() != route.standby {
+        if addr.to_string() != route.standby || !Endpoint::standby_address(addr) {
             return Err(Error::Configuration);
         }
         let root = read("standby-ca.der")?;
@@ -280,14 +293,33 @@ impl Local {
         let leaf = read("standby.der")?;
         let key = Zeroizing::new(read("peer.key")?);
         let mut roles = RoleSet::new(self.valid);
-        roles.include(&root, Purpose::Root)?;
-        roles.include(&cert, Purpose::Client(&format!("{}.peer", route.peer_id)))?;
-        roles.include(&leaf, Purpose::Server)?;
+        // An inactive window disables just this candidate. Still check
+        // all three roles and uniqueness across *every* profile. Never
+        // manufacture a valid window or hand disabled material to a dialer.
+        let label = format!("{}.peer", route.peer_id);
+        let mut active = true;
+        for (data, purpose) in [
+            (&root, Purpose::Root),
+            (&cert, Purpose::Client(&label)),
+            (&leaf, Purpose::Server),
+        ] {
+            match roles.include(data, purpose) {
+                Ok(()) => (),
+                Err(Error::Credentials) => active = false,
+                Err(e) => return Err(e),
+            }
+        }
         for cert in [&root, &cert, &leaf] {
             distinct.distinct(cert)?;
         }
-        let identity = Self::tls(root, cert, key, roles.valid)?;
-        let endpoint = Endpoint::standby(addr, identity, leaf)?;
+        let endpoint = if active {
+            let identity = Self::tls(root, cert, key, roles.valid)?;
+            Some(Endpoint::standby(addr, identity, leaf)?)
+        } else {
+            // Even quarantined files must match their local private key.
+            Self::key_pair(CertificateDer::from(cert), &key)?;
+            None
+        };
         let pins = PinnedRelay {
             relay_id: route.relay_id,
             instance_id: route.instance_id,
@@ -295,6 +327,16 @@ impl Local {
             endpoint: addr,
         };
         Ok((pins, endpoint))
+    }
+
+    fn key_pair(cert: CertificateDer<'static>, key: &[u8]) -> Result<rustls::sign::CertifiedKey> {
+        let signing = rustls::crypto::aws_lc_rs::sign::any_supported_type(
+            &PrivatePkcs8KeyDer::from(key).into(),
+        )
+        .map_err(|_| Error::Configuration)?;
+        let identity = rustls::sign::CertifiedKey::new(vec![cert], signing);
+        identity.keys_match().map_err(|_| Error::Configuration)?;
+        Ok(identity)
     }
 
     fn tls(
@@ -316,12 +358,7 @@ impl Local {
         verifier
             .verify_client_cert(&cert, &[], UnixTime::now())
             .map_err(|_| Error::Configuration)?;
-        let signing = rustls::crypto::aws_lc_rs::sign::any_supported_type(
-            &PrivatePkcs8KeyDer::from(key.as_slice()).into(),
-        )
-        .map_err(|_| Error::Configuration)?;
-        let identity = rustls::sign::CertifiedKey::new(vec![cert], signing);
-        identity.keys_match().map_err(|_| Error::Configuration)?;
+        let identity = Self::key_pair(cert, &key)?;
         let mut config = ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(|_| Error::Configuration)?
