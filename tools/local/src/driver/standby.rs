@@ -124,10 +124,11 @@ impl<'a> Runtime<'a> {
         &mut self,
         client: &mut Client,
         result: Result<(Socket, Vec<u8>)>,
+        now: Instant,
     ) -> Result<RouteAction> {
         self.link = Link::Idle;
         if let Ok((socket, frame)) = result {
-            match self.state.accepted(client, &frame, Instant::now(), wall()?) {
+            match self.state.accepted(client, &frame, now, wall()?) {
                 Ok(action) => {
                     self.link = Link::Accepted(Box::new(socket));
                     return Ok(action);
@@ -138,9 +139,7 @@ impl<'a> Runtime<'a> {
                 Err(error) => return Err(protocol_error(error)),
             }
         }
-        self.state
-            .lost(client, Instant::now())
-            .map_err(protocol_error)
+        self.state.lost(client, now).map_err(protocol_error)
     }
 }
 

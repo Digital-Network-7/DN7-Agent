@@ -527,3 +527,50 @@ async fn scheduled_profiles_are_local_distinct_and_non_recursive() {
     fs::write(&main, cfg.to_string()).unwrap();
     assert!(local.standby().is_err());
 }
+
+#[tokio::test]
+async fn missed_receipt_with_standby_reconnects_on_a_fresh_generation_and_honors_revocation() {
+    timeout(LIMIT, async {
+        let f = Fixture::new_with_routes(true);
+        approved(&f).await;
+        let standby = standby_listener(&f).await;
+        let local = Local::open(&f.agent(), Role::Control).unwrap();
+        let cfg = local.standby().unwrap();
+        let (control, endpoint) = channel(&local, Role::Control).await;
+        let mut notices = Vec::new();
+        let server = async {
+            let (mut old, key) = registered(&f, &control).await;
+            assert_eq!(
+                read_route(&mut old, route::Direction::AgentUp).await.body,
+                route::Body::Allocate(key)
+            );
+            let heartbeat = receive(&mut old, Direction::ControlRequest).await;
+            assert!(matches!(heartbeat.body, Body::Heartbeat(h) if h.control == key));
+            // Neither acknowledge nor disconnect. Only the heartbeat bound
+            // expires before the unanswered allocation.
+            let (mut peer, next) = registered(&f, &control).await;
+            assert_eq!(key.binding, next.binding);
+            assert_eq!(key.boot_id, next.boot_id);
+            assert_ne!(key.control_id, next.control_id);
+            assert_eq!(
+                read_route(&mut peer, route::Direction::AgentUp).await.body,
+                route::Body::Allocate(next)
+            );
+            send(&mut peer, Body::Revoked(next), None).await;
+            let _ = peer.next().await;
+        };
+        let outcome = tokio::select! {
+            _=async {server.await;std::future::pending::<()>().await}=>unreachable!(),
+            result=monitor(&local,&endpoint,false,Some(&cfg),|n| notices.push(n))=>result,
+            _=standby.accept()=>panic!("unapproved standby dial"),
+        };
+        assert_eq!(outcome, Err(Error::Revoked));
+        assert_eq!(
+            notices,
+            [Notice::Registered, Notice::Retrying, Notice::Registered]
+        );
+        assert!(f.agent().join("retired").exists());
+    })
+    .await
+    .unwrap()
+}

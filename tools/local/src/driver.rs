@@ -197,6 +197,18 @@ pub(super) async fn monitor(
     }
 }
 
+// Recheck the generation before dispatching any standby event. A timeout
+// invalidates its owner and the route in the same coordinator transition.
+fn active(client: &mut Client, attempt: Registration, now: Instant) -> Result<protocol::Schedule> {
+    let state = client.schedule(now).map_err(protocol_error)?;
+    match state.attempt {
+        Some(current) if current == attempt => Ok(state),
+        None if state.halted => Err(Error::Refused),
+        None => Err(Error::Timeout),
+        Some(_) => Err(Error::Protocol),
+    }
+}
+
 async fn exchange(
     client: &mut Client,
     attempt: Registration,
@@ -218,19 +230,17 @@ async fn exchange(
         .send(request, until.min(Instant::now() + IO_LIMIT))
         .await?;
     loop {
+        let now = Instant::now();
+        let state = active(client, attempt, now)?;
         if let Some(runtime) = route.as_mut() {
             let action = runtime
                 .state
-                .poll(client, Instant::now(), wall()?)
+                .poll(client, now, wall()?)
                 .map_err(protocol_error)?;
             if !matches!(action, RouteAction::Idle) {
                 runtime.apply(action, socket, client, notify).await?;
                 continue;
             }
-        }
-        let state = client.schedule(Instant::now()).map_err(protocol_error)?;
-        if state.attempt != Some(attempt) {
-            return Err(Error::Timeout);
         }
         let mut expires = state.status.next_check.ok_or(Error::Timeout)?;
         if let Some(route_deadline) = route.as_ref().and_then(|rt| rt.state.deadline()) {
@@ -248,8 +258,10 @@ async fn exchange(
                 result=>result?,
             },
             result=standby::observe(&mut route,expires)=>{
+                let now=Instant::now();
+                active(client,attempt,now)?;
                 let rt=route.as_mut().ok_or(Error::Protocol)?;
-                let action=rt.observed(client,result)?;
+                let action=rt.observed(client,result,now)?;
                 rt.apply(action,socket,client,notify).await?;
                 continue;
             }
@@ -263,6 +275,7 @@ async fn exchange(
             }
         };
         let now = Instant::now();
+        active(client, attempt, now)?;
         let event = if let Some(rt) = route.as_mut() {
             match rt
                 .state
