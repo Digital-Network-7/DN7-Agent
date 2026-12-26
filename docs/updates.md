@@ -17,3 +17,9 @@ Agent V1 requires three canonical decimal version components in the range 0–65
 ## Time
 
 `issued_at` is inclusive and `expires_at` exclusive. Both use Core UTC timestamps with milliseconds and the interval is at most 31 days. New admissions require independently trusted UTC observed in this process within five minutes. Its monotonic projection and the current wall clock must agree within two seconds and both lie within the signed interval. Defer updates when time is unreliable. A package timestamp or an unverified local clock cannot serve as that reference.
+
+## Private storage
+
+The trusted supervisor supplies a dedicated empty directory below a trusted parent for [`Slots::provision`](../src/update/storage.rs), with an already healthy, signed baseline. Never point the store at identities, user data or service configuration. The directory must belong to the effective user with mode 0700. Only one update owner can hold the directory lock. Files use fixed names and mode 0600. Symbolic links, hard links and unrelated files at provisioning are refused.
+
+Staging requires the candidate size plus 4 MiB free. Writes use an exclusive temporary file, file sync, same-directory rename and directory sync. Staging leaves the confirmed selection untouched. Reopening authenticates the confirmed package even after its release window closes. Missing or damaged state requires operator recovery and cannot trigger automatic setup. The state checksum detects damage. Defending against replacement of the entire directory by its owner requires an independent trusted record of the highest accepted build.

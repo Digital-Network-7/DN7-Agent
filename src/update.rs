@@ -5,6 +5,10 @@
 
 mod elf;
 mod manifest;
+#[cfg(unix)]
+mod storage;
+#[cfg(unix)]
+pub use storage::Slots;
 
 use dn7_types::UtcTimestamp;
 use ed25519_dalek::VerifyingKey;
@@ -39,6 +43,15 @@ pub enum Error {
     /// Replayed build, previous failure or version downgrade.
     #[error("release does not advance the installation")]
     Downgrade,
+    /// Another supervisor or active operation prevents a change.
+    #[error("release operation is busy")]
+    Busy,
+    /// Available storage cannot cover staging and the recovery reserve.
+    #[error("insufficient space for release")]
+    Space,
+    /// Unsafe permissions, an invalid record or an uncertain write.
+    #[error("cannot verify release storage")]
+    Storage,
 }
 
 type Result<T> = std::result::Result<T, Error>;

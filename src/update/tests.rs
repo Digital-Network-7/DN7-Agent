@@ -3,6 +3,9 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
+mod storage;
+
 // Synthetic test-only signatures. The fixture is never marked executable.
 fn signer() -> SigningKey {
     SigningKey::from_bytes(&[17; 32])
