@@ -213,7 +213,7 @@ async fn owner_approval_authentication_reporting_and_live_revocation() {
 #[test]
 fn separate_roles_atomic_metadata_and_private_directories() {
     let f = Fixture::new();
-    assert!(issuer::provision(f.root(), false, false).is_err());
+    assert!(issuer::provision(f.root(), false, issuer::Profile::Agent).is_err());
     assert!(Local::open(&f.server(), Role::Enrollment).is_err());
     assert!(!f.server().join("control.key").exists());
     assert!(!f.server().join("enrollment.key").exists());

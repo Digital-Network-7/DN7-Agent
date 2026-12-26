@@ -95,11 +95,15 @@ class Owner:
             {"Cookie": cookie.split(";", 1)[0], "X-CSRF-Token": data["csrf_token"]}
         )
 
-    def request(self, path, payload=None):
+    def request(self, path, payload=None, *, method=None, revision=None):
         conn = http.client.HTTPConnection(LOOPBACK, self.port, timeout=5)
         try:
             body = None if payload is None else json.dumps(payload)
-            conn.request("GET" if body is None else "POST", "/api/v1/" + path, body, self.headers)
+            headers = self.headers.copy()
+            if revision is not None:
+                headers["If-Match"] = f'"{revision}"'
+            verb = method or ("GET" if body is None else "POST")
+            conn.request(verb, "/api/v1/" + path, body, headers)
             response = conn.getresponse()
             data = json.loads(response.read(65537))
             return response.status, data, response.getheader("Set-Cookie")

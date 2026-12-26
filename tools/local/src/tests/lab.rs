@@ -26,7 +26,16 @@ impl Fixture {
     }
     pub fn new_with_routes(routes: bool) -> Self {
         let base = std::env::temp_dir().join(format!("dn7-agent-lab-{}", Uuid::new_v4()));
-        issuer::provision(&base, true, routes).unwrap();
+        issuer::provision(
+            &base,
+            true,
+            if routes {
+                issuer::Profile::Standby
+            } else {
+                issuer::Profile::Agent
+            },
+        )
+        .unwrap();
         Self(base)
     }
     pub fn root(&self) -> &Path {

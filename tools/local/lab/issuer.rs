@@ -50,6 +50,16 @@ fn issue(
     role: &str,
     installation: Option<Uuid>,
 ) -> Result<Vec<u8>> {
+    issue_as(ca, dir, role, role, installation)
+}
+
+fn issue_as(
+    ca: &CertifiedIssuer<'_, KeyPair>,
+    dir: &Path,
+    file: &str,
+    role: &str,
+    installation: Option<Uuid>,
+) -> Result<Vec<u8>> {
     let label = installation.map_or_else(
         || "DN7 local Server".to_owned(),
         |id| format!("{id}.{role}"),
@@ -63,9 +73,9 @@ fn issue(
     });
     let key = KeyPair::generate()?;
     let cert = p.signed_by(&key, ca)?;
-    write(dir, &format!("{role}.der"), cert.der())?;
+    write(dir, &format!("{file}.der"), cert.der())?;
     let secret = Zeroizing::new(key.serialize_der());
-    write(dir, &format!("{role}.key"), &secret)?;
+    write(dir, &format!("{file}.key"), &secret)?;
     Ok(cert.der().to_vec())
 }
 
@@ -76,7 +86,14 @@ fn authority(label: &str) -> Result<CertifiedIssuer<'static, KeyPair>> {
     Ok(CertifiedIssuer::self_signed(p, KeyPair::generate()?)?)
 }
 
-pub fn provision(base: &Path, second: bool, routes: bool) -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    Agent,
+    Standby,
+    Network,
+}
+
+pub fn provision(base: &Path, second: bool, profile: Profile) -> Result<()> {
     let deadline = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)?
         .as_secs()
@@ -109,13 +126,17 @@ pub fn provision(base: &Path, second: bool, routes: bool) -> Result<()> {
     }
     let config = serde_json::json!({"listen":"127.0.0.1:18444","installations":installations});
     write(&server, "agent.json", &serde_json::to_vec(&config)?)?;
-    if routes {
-        provision_routes(base, &identities)?;
+    if profile != Profile::Agent {
+        provision_routes(base, &identities, profile)?;
     }
     Ok(())
 }
 
-fn provision_routes(base: &Path, agents: &[(std::path::PathBuf, Uuid)]) -> Result<()> {
+fn provision_routes(
+    base: &Path,
+    agents: &[(std::path::PathBuf, Uuid)],
+    profile: Profile,
+) -> Result<()> {
     const CONTROL: &str = "127.0.0.1:18446";
     const STANDBY: &str = "127.0.0.1:17446";
     let server = base.join("server-routes");
@@ -157,7 +178,7 @@ fn provision_routes(base: &Path, agents: &[(std::path::PathBuf, Uuid)]) -> Resul
         );
         peers.push(serde_json::json!({"peer_id":peer_id,"certificate":filename}));
     }
-    let server_config = serde_json::json!({
+    let mut server_config = serde_json::json!({
         "relay_id":relay_id, "instance_id":instance_id,
         "standby":STANDBY, "control":CONTROL, "peers":bindings,
     });
@@ -165,6 +186,27 @@ fn provision_routes(base: &Path, agents: &[(std::path::PathBuf, Uuid)]) -> Resul
         "relay_id":relay_id, "instance_id":instance_id, "admin":"127.0.0.1:19092",
         "standby":STANDBY, "control":CONTROL, "max_standby":16, "peers":peers,
     });
+    if profile == Profile::Network {
+        const LINK: &str = "127.0.0.1:18448";
+        let authority_dir = server.join("network");
+        let receiver = base.join("relay-network");
+        directory(&authority_dir)?;
+        directory(&receiver)?;
+        let ca = authority("DN7 temporary network control CA")?;
+        write(&authority_dir, "control-ca.der", ca.der())?;
+        write(&receiver, "control-ca.der", ca.der())?;
+        let leaf = issue(&ca, &authority_dir, "control", None)?;
+        write(&receiver, "control.der", &leaf)?;
+        let client = issue_as(&ca, &receiver, "instance", "network", Some(instance))?;
+        write(&authority_dir, "instance.der", &client)?;
+        server_config["region"] = serde_json::json!("mainland");
+        server_config["network_control"] = serde_json::json!(LINK);
+        let cfg = serde_json::json!({
+            "carrier":{"relay_id":relay_id,"instance_id":instance_id,"region":"mainland"},
+            "control":LINK
+        });
+        write(&receiver, "network.json", &serde_json::to_vec(&cfg)?)?;
+    }
     write(&server, "routes.json", &serde_json::to_vec(&server_config)?)?;
     write(&relay, "routes.json", &serde_json::to_vec(&relay_config)?)?;
     Ok(())

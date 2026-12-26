@@ -68,6 +68,16 @@ python3 -B tools/local/lab/handover.py \
 
 在同一条命令后加上 `--offline-retirement`，可验证设备离线错过预警窗口、原节点退役且没有接替节点时的恢复。重新注册后应保持告警，临时空响应不能解除告警。获得获准的新计划后解除分配告警，路由仍须经过独立证明才能就绪。测试不修改系统时间。
 
+## 私网通知
+
+用三套程序的当前本机构建运行 [network.py](lab/network.py)。测试仅用生成的临时账号、证书与数据库。需要独占回环端口 18444、18446、18448、17446 和 19092。签发工具通过 `--routes --networks` 生成独立凭据。验证初始回执、通知进程离线期间的降级、重连、续费及按网撤回。撤销安装前，独立待命始终可用。本测试不建立加密数据隧道。
+
+```sh
+python3 -B tools/local/lab/network.py \
+  --server ../DN7-Server/target/debug/dn7-server \
+  --relay ../DN7-Relay/target/debug/dn7-relay
+```
+
 ## 手动联调
 
 在私有临时目录内指定一个新路径。示例假设两个仓库位于同一父目录，持有人页面来源为 `http://localhost:5173`。分别使用两个终端运行 Server 和 Agent，确保 `LAB` 取值相同。
