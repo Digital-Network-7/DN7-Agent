@@ -72,7 +72,7 @@ impl Filesystem {
 }
 
 /// Aggregate counters for the current set of non-loopback interfaces.
-/// A change in the interface set or a decreasing counter suppresses both rates.
+/// An unverified or changed interface set, or a decreasing counter, suppresses both rates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Network {
     /// Incoming bytes across all observed interfaces.
@@ -106,6 +106,15 @@ pub struct Report {
 type Counters = [u64; 2];
 type Interfaces = BTreeMap<Box<[u8]>, Counters>;
 
+#[derive(PartialEq)]
+enum InterfaceIdentity {
+    // A caller supplying only procfs bytes retains the name-based API.
+    NamesOnly,
+    #[cfg(any(target_os = "linux", test))]
+    Checked(Vec<std::num::NonZeroU32>),
+    Unknown,
+}
+
 /// A single sample remains private until a second sample supplies a time interval.
 pub struct Sample {
     at: Instant,
@@ -113,13 +122,14 @@ pub struct Sample {
     memory: Memory,
     root: Filesystem,
     interfaces: Interfaces,
+    identity: InterfaceIdentity,
 }
 
 impl Sample {
     /// Read one local snapshot. This never makes a network request.
     #[cfg(target_os = "linux")]
     pub fn collect() -> Result<Self, Error> {
-        use std::{fs::File, io::BufReader};
+        use std::{fs::File, io::BufReader, os::unix::net::UnixDatagram};
         let read = |path| {
             File::open(path)
                 .map(BufReader::new)
@@ -127,10 +137,47 @@ impl Sample {
         };
         let stat = procfs::read_cpu(read("/proc/stat")?)?;
         let meminfo = procfs::read_file(read("/proc/meminfo")?, procfs::MEMORY_LIMIT)?;
-        let net = procfs::read_file(read("/proc/net/dev")?, procfs::NETWORK_LIMIT)?;
         let fs = rustix::fs::statvfs("/").map_err(|_| Error::Read)?;
         let root = Filesystem::from_blocks(fs.f_frsize, fs.f_blocks, fs.f_bfree, fs.f_bavail)?;
-        Self::from_proc(Instant::now(), &stat, &meminfo, &net, root)
+        // SIOCGIFINDEX on an unbound local socket uses the same network
+        // namespace as /proc/net/dev. No connection or packet is needed.
+        let socket = UnixDatagram::unbound().ok();
+        Self::from_host(
+            &stat,
+            &meminfo,
+            root,
+            || procfs::read_file(read("/proc/net/dev")?, procfs::NETWORK_LIMIT),
+            |name| {
+                rustix::net::netdevice::name_to_index(
+                    socket.as_ref()?,
+                    std::str::from_utf8(name).ok()?,
+                )
+                .ok()
+            },
+        )
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn from_host(
+        cpu_line: &[u8],
+        meminfo: &[u8],
+        root: Filesystem,
+        mut read_net: impl FnMut() -> Result<Vec<u8>, Error>,
+        mut lookup: impl FnMut(&[u8]) -> Option<u32>,
+    ) -> Result<Self, Error> {
+        // Discover names first, then bracket the actual counter read with
+        // index lookups. A replacement during the read invalidates the rates.
+        let before = procfs::network(&read_net()?)?;
+        let indexes = procfs::indexes(&before, &mut lookup);
+        let net = read_net()?;
+        let mut sample = Self::from_proc(Instant::now(), cpu_line, meminfo, &net, root)?;
+        sample.identity = indexes
+            .filter(|first| {
+                before.keys().eq(sample.interfaces.keys())
+                    && procfs::indexes(&sample.interfaces, lookup).as_ref() == Some(first)
+            })
+            .map_or(InterfaceIdentity::Unknown, InterfaceIdentity::Checked);
+        Ok(sample)
     }
 
     /// Unsupported hosts never synthesize device data.
@@ -140,6 +187,7 @@ impl Sample {
     }
 
     /// Parse the first aggregate CPU line, whole meminfo and net/dev sources.
+    /// These buffers contain names only. Use [Self::collect] for live interface checks.
     /// All source sizes are limited. Supply block counts from [Filesystem::from_blocks].
     pub fn from_proc(
         at: Instant,
@@ -163,6 +211,7 @@ impl Sample {
             memory: procfs::memory(meminfo)?,
             root,
             interfaces: procfs::network(net)?,
+            identity: InterfaceIdentity::NamesOnly,
         })
     }
 
@@ -177,7 +226,12 @@ impl Sample {
             return Err(Error::Interval);
         }
         let totals = aggregate(self.interfaces.values().copied()).ok_or(Error::Invalid)?;
-        let deltas = network_deltas(&self.interfaces, &previous.interfaces);
+        let deltas =
+            if self.identity == InterfaceIdentity::Unknown || self.identity != previous.identity {
+                None
+            } else {
+                network_deltas(&self.interfaces, &previous.interfaces)
+            };
         let rate = |n: u64| {
             let bits_per_sec = (u128::from(n) * 8_000_000_000) / elapsed.as_nanos();
             u64::try_from(bits_per_sec).ok().map(BitsPerSecond::new)
@@ -232,3 +286,6 @@ fn network_deltas(new: &Interfaces, old: &Interfaces) -> Option<Counters> {
     }
     Some(deltas)
 }
+
+#[cfg(test)]
+mod tests;

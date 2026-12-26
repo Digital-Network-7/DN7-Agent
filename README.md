@@ -48,7 +48,7 @@ It reads two snapshots about one second apart and writes a single JSON object to
 | `root_filesystem` | Total, used and unprivileged available bytes on `/`. Reserved free blocks explain any difference |
 | `network` | Cumulative bytes and observed bits per second across interfaces other than `lo`. Virtual interfaces can count the same traffic more than once |
 
-Byte totals and bit rates are decimal strings. Changes in interface membership or decreases in counters omit the affected rates. Missing CPU ticks omit CPU use. An unreadable or malformed source fails the sample without printing raw input. This diagnostic output excludes interface names, carries no credentials and is unsuitable for account billing.
+Byte totals and bit rates are decimal strings. The Linux collector checks the interface indexes before and after reading the counters. Changed names or indexes, unavailable or ambiguous indexes, and counter resets suppress both rates while retaining the current byte totals. Names and indexes stay local. A replacement reusing both the name and index between reads may go undetected. Missing CPU ticks omit CPU use. An unreadable or malformed source fails the sample without printing raw input. This diagnostic output excludes interface names, carries no credentials and is unsuitable for account billing.
 
 The [fixture suite](tests/metrics.rs) covers resets, clock boundaries, input size limits and overflow. The [Linux CLI test](tests/cli.rs) separately exercises the host's actual procfs and root filesystem.
 

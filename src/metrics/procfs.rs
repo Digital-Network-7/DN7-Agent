@@ -150,6 +150,23 @@ pub(super) fn network(source: &[u8]) -> Result<Interfaces, Error> {
     Ok(links)
 }
 
+// Keep the indexes in the map's name order. Missing, invalid or duplicate
+// answers make the aggregate interval incomparable, even if totals rose.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn indexes(
+    links: &Interfaces,
+    mut lookup: impl FnMut(&[u8]) -> Option<u32>,
+) -> Option<Vec<std::num::NonZeroU32>> {
+    let mut seen = std::collections::BTreeSet::new();
+    links
+        .keys()
+        .map(|name| {
+            let index = std::num::NonZeroU32::new(lookup(name)?)?;
+            seen.insert(index).then_some(index)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
