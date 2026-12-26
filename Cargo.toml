@@ -10,7 +10,7 @@ publish = false
 [workspace]
 members = ["tools/local"]
 default-members = ["."]
-exclude = [".deps/DN7-Core-2dbc524961e1"]
+exclude = [".deps/DN7-Core-c4cedec89ec1"]
 resolver = "3"
 
 [workspace.package]
@@ -21,9 +21,9 @@ unsafe_code = "forbid"
 missing_docs = "warn"
 
 [dependencies]
-dn7-protocol = { path = ".deps/DN7-Core-2dbc524961e1/crates/dn7-protocol" }
-dn7-policy = { path = ".deps/DN7-Core-2dbc524961e1/crates/dn7-policy" }
-dn7-types = { path = ".deps/DN7-Core-2dbc524961e1/crates/dn7-types" }
+dn7-protocol = { path = ".deps/DN7-Core-c4cedec89ec1/crates/dn7-protocol" }
+dn7-policy = { path = ".deps/DN7-Core-c4cedec89ec1/crates/dn7-policy" }
+dn7-types = { path = ".deps/DN7-Core-c4cedec89ec1/crates/dn7-types" }
 ed25519-dalek = { version = "3", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
