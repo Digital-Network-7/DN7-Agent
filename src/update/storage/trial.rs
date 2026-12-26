@@ -164,7 +164,7 @@ impl Slots {
             return Err(Error::Stale);
         }
         self.check(release, current, clock, PROBATION)?;
-        self.disk.reserve(0)?;
+        self.disk.prepare_space(0)?;
         let record = Record {
             secondary: !self.state.current.secondary,
             digest: release.digest,

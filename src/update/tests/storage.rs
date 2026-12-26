@@ -124,6 +124,74 @@ fn low_space_and_interrupted_staging_never_damage_the_confirmed_package() {
 }
 
 #[test]
+fn retry_cleans_only_the_private_interrupted_write_before_checking_space() {
+    let root = Temp::new();
+    let mut slots = root.slots();
+    let original = bundle(6);
+    slots.stage(&original, reference()).unwrap();
+    let other = root.0.join("unrelated");
+    fs::write(&other, b"untouched").unwrap();
+    let package = bundle(7);
+    slots.disk.stop.set(Some(2));
+    assert_eq!(slots.stage(&package, reference()), Err(Error::Storage));
+    drop(slots);
+    let tmp = root.0.join("release-tmp");
+    assert_eq!(fs::read(&tmp).unwrap(), package);
+    let mut slots = Slots::open(&root.0, trust()).unwrap();
+    // Even if the filesystem has not returned any blocks yet, retry must
+    // release the old temporary allocation before enforcing the reserve.
+    slots.disk.free.set(Some(4 * 1024 * 1024 - 1));
+    assert_eq!(slots.stage(&package, reference()), Err(Error::Space));
+    assert!(!tmp.exists());
+    assert_eq!(fs::read(root.0.join("release-next")).unwrap(), original);
+    assert_eq!(fs::read(&other).unwrap(), b"untouched");
+    assert_eq!(slots.current().unwrap().build(), 5);
+    slots
+        .disk
+        .free
+        .set(Some(4 * 1024 * 1024 + package.len() as u64));
+    assert_eq!(slots.stage(&package, reference()).unwrap().build(), 7);
+}
+
+#[test]
+fn retry_after_a_completed_rename_can_reuse_only_the_exact_package() {
+    let root = Temp::new();
+    let mut slots = root.slots();
+    let package = bundle(6);
+    slots.disk.stop.set(Some(3));
+    assert_eq!(slots.stage(&package, reference()), Err(Error::Storage));
+    drop(slots);
+    let mut slots = Slots::open(&root.0, trust()).unwrap();
+    slots.disk.free.set(Some(4 * 1024 * 1024));
+    assert_eq!(slots.stage(&package, reference()).unwrap().build(), 6);
+    assert_eq!(slots.stage(&bundle(7), reference()), Err(Error::Space));
+    slots.disk.free.set(Some(4 * 1024 * 1024 - 1));
+    assert_eq!(slots.stage(&package, reference()), Err(Error::Space));
+    assert_eq!(fs::read(root.0.join("release-next")).unwrap(), package);
+}
+
+#[test]
+fn ambiguous_temp_metadata_stops_recovery_without_deleting_anything() {
+    let root = Temp::new();
+    let mut slots = root.slots();
+    let path = root.0.join("release-tmp");
+    fs::write(&path, b"other").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(slots.stage(&bundle(6), reference()), Err(Error::Storage));
+    assert_eq!(fs::read(&path).unwrap(), b"other");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let invalid_length = MAX_PACKAGE_BYTES as u64 + 1;
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(invalid_length)
+        .unwrap();
+    assert_eq!(slots.stage(&bundle(6), reference()), Err(Error::Storage));
+    assert_eq!(fs::metadata(&path).unwrap().len(), invalid_length);
+}
+
+#[test]
 fn staging_rejects_utc_regression_even_within_the_reference_tolerance() {
     let root = Temp::new();
     let mut slots = root.slots();

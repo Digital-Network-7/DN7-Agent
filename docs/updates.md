@@ -26,6 +26,8 @@ The trusted supervisor supplies a dedicated empty directory below a trusted pare
 
 Staging requires the candidate size plus 4 MiB free. Writes use an exclusive temporary file, file sync, same-directory rename and directory sync. Staging leaves the confirmed selection untouched. Reopening authenticates the confirmed package even after its release window closes. Missing or damaged state requires operator recovery and cannot trigger automatic setup. The state checksum detects damage. Defending against replacement of the entire directory by its owner requires an independent trusted record of the highest accepted build.
 
+The locked directory reserves `release-tmp` solely for interrupted writes. Before checking space for a retry, the supervisor removes only this private, single-link regular file within the package size limit, syncs the directory and measures available space again. If an earlier attempt completed the rename, a byte-for-byte match against the freshly authenticated package allows reuse with no new copy. The 4 MiB reserve still applies.
+
 ## Trial and recovery
 
 The [supervisor API](../src/update/storage/trial.rs) returns verified bytes. It does not launch a candidate, monitor a service or issue credentials. A future independent supervisor must perform these steps.

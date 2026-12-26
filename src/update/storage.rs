@@ -123,7 +123,7 @@ impl Slots {
     pub fn provision(path: &Path, trust: Trust, current: &[u8], clock: Reference) -> Result<Self> {
         let release = trust.verify(current, clock)?;
         let disk = Disk::open(path, true)?;
-        disk.reserve(current.len())?;
+        disk.prepare_space(current.len())?;
         let record = Record {
             secondary: false,
             digest: release.digest,
@@ -218,8 +218,7 @@ impl Slots {
         let candidate = self.trust.verify(package, clock)?;
         let current = self.current()?;
         self.check(candidate, current, clock, Duration::ZERO)?;
-        self.disk.reserve(package.len())?;
-        self.disk.replace(NEXT, package)?;
+        self.disk.stage(package)?;
         Ok(candidate)
     }
 }

@@ -64,7 +64,24 @@ impl Disk {
         Arc::downgrade(&self.dir)
     }
 
-    pub(super) fn reserve(&self, bytes: usize) -> Result<()> {
+    // Only this fixed name in the exclusively locked, private store is
+    // scratch. A committed record never names it. Reject unexpected owners,
+    // modes, links, file types and lengths before touching the directory.
+    fn clear_temporary(&self) -> Result<()> {
+        if let Some(file) = self.file(TEMP)? {
+            if file.metadata().map_err(|_| Error::Storage)?.len() > MAX_PACKAGE_BYTES as u64 {
+                return Err(Error::Storage);
+            }
+            drop(file);
+            fs::unlinkat(&self.dir, TEMP, AtFlags::empty()).map_err(|_| Error::Storage)?;
+            self.dir.sync_all().map_err(|_| Error::Storage)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn prepare_space(&self, bytes: usize) -> Result<()> {
+        self.clear_temporary()?;
+        // Re-read actual free blocks. Unlinking need not reclaim them all.
         let stat = fs::fstatvfs(&self.dir).map_err(|_| Error::Space)?;
         let available = stat
             .f_bavail
@@ -76,6 +93,36 @@ impl Disk {
             return Err(Error::Space);
         }
         Ok(())
+    }
+
+    pub(super) fn stage(&self, package: &[u8]) -> Result<()> {
+        let existing = self.file(NEXT)?;
+        match self.prepare_space(package.len()) {
+            Ok(()) => self.replace(NEXT, package),
+            Err(Error::Space) => {
+                // A previous attempt may have renamed its synced file and
+                // died before syncing the directory. No second copy is needed
+                // if every byte matches the newly authenticated input.
+                let mut file = existing.ok_or(Error::Space)?;
+                if file.metadata().map_err(|_| Error::Storage)?.len() != package.len() as u64 {
+                    return Err(Error::Space);
+                }
+                let mut buffer = [0; 8192];
+                for chunk in package.chunks(buffer.len()) {
+                    let part = &mut buffer[..chunk.len()];
+                    file.read_exact(part).map_err(|_| Error::Storage)?;
+                    if part != chunk {
+                        return Err(Error::Space);
+                    }
+                }
+                if file.read(&mut buffer[..1]).map_err(|_| Error::Storage)? != 0 {
+                    return Err(Error::Storage);
+                }
+                self.prepare_space(0)?;
+                self.dir.sync_all().map_err(|_| Error::Storage)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn file(&self, name: &str) -> Result<Option<File>> {
@@ -114,9 +161,7 @@ impl Disk {
 
     pub(super) fn replace(&self, name: &str, bytes: &[u8]) -> Result<()> {
         self.file(name)?;
-        if self.file(TEMP)?.is_some() {
-            fs::unlinkat(&self.dir, TEMP, AtFlags::empty()).map_err(|_| Error::Storage)?;
-        }
+        self.clear_temporary()?;
         let mut file: File = fs::openat(
             &self.dir,
             TEMP,
