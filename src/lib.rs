@@ -4,3 +4,4 @@
 pub mod coordinator;
 pub mod metrics;
 pub mod protocol;
+pub mod update;

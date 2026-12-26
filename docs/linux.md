@@ -28,6 +28,8 @@ The loopback tests use the host toolchain. The [musl check](../scripts/test-linu
 
 ## What still needs verification
 
+The [offline release verifier](updates.md) is a library component under test. The diagnostics and loopback client never invoke it.
+
 - Both targets have been cross-linked and inspected. Confirm native execution in CI for each revision. Static linkage alone establishes no distribution or minimum kernel support. Test Debian, Ubuntu, CentOS and Stream, Rocky, AlmaLinux, RHEL, Fedora, Alpine, Arch, openSUSE and domestic and cloud images, including restricted containers.
 - `inspect` needs readable `/proc/meminfo` with `MemAvailable`, `/proc/net/dev` and root filesystem statistics. Missing CPU counters or unavailable interface indexes omit only the affected measurements. See [sampling behavior](../README.md#local-host-check). A production client still needs Linux tests for DNS, TLS, certificate validation, reconnection and standby.
 - Installation, automatic updates and rollback are pending. Keep service management separate from device credentials. Verify the signed manifest and binary for the channel, architecture, build and compatible protocol before running any downloaded code. Preserve a verified prior binary and durable recovery state before switching. The recovery path must work even when the new binary cannot start. Test power loss, failed writes, offline peers and revocation without restoring stale authority.
