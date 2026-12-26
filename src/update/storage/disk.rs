@@ -4,6 +4,7 @@ use std::{
     fs::File,
     io::{Read, Write},
     os::unix::fs::MetadataExt,
+    sync::{Arc, Weak},
 };
 
 const TEMP: &str = "release-tmp";
@@ -14,7 +15,7 @@ const READ: OFlags = OFlags::RDONLY
 const RESERVE: u64 = 4 * 1024 * 1024;
 
 pub(in crate::update) struct Disk {
-    dir: File,
+    dir: Arc<File>,
     #[cfg(test)]
     pub(in crate::update) free: std::cell::Cell<Option<u64>>,
     #[cfg(test)]
@@ -51,12 +52,16 @@ impl Disk {
             }
         }
         Ok(Self {
-            dir,
+            dir: Arc::new(dir),
             #[cfg(test)]
             free: std::cell::Cell::new(None),
             #[cfg(test)]
             stop: std::cell::Cell::new(None),
         })
+    }
+
+    pub(super) fn ownership(&self) -> Weak<File> {
+        Arc::downgrade(&self.dir)
     }
 
     pub(super) fn reserve(&self, bytes: usize) -> Result<()> {

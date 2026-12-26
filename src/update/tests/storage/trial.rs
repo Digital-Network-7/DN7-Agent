@@ -1,6 +1,8 @@
 use super::*;
 use uuid::Uuid;
 
+mod edges;
+
 fn ready(boot: Uuid, build: u64, peer_online: bool) -> Health {
     Health::Ready {
         boot,

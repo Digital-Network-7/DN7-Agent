@@ -270,7 +270,7 @@ impl Slots {
         if release.build >= current.build {
             return Err(Error::Storage);
         }
-        self.gate.pause()?;
+        self.gate.pause_for_rollback()?;
         self.publish(State {
             current: prior,
             previous: None,

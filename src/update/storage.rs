@@ -160,11 +160,12 @@ impl Slots {
     }
 
     fn loaded(disk: Disk, trust: Trust, state: State) -> Self {
+        let gate = Admission::closed(&disk);
         Self {
             disk,
             trust,
             state,
-            gate: Admission::closed(),
+            gate,
             probe: None,
             uncertain: false,
         }
