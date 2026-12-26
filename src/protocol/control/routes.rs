@@ -456,7 +456,7 @@ impl Routes {
                 active.stage = Stage::Ready;
                 self.failures = 0;
                 if let Some(plan) = self.placement.as_mut() {
-                    plan.confirmed(now);
+                    plan.confirmed(&mut client.history, now);
                 }
                 Ok(RouteAction::Ready)
             }
@@ -474,6 +474,24 @@ impl Routes {
             }
             _ => Err(Error::Mismatch),
         }
+    }
+
+    // Only a correlated grant for this registered generation reaches here.
+    // The transport must send the release once and never use its ticket.
+    fn decline(
+        &mut self,
+        client: &mut Client,
+        request: local::Request,
+        route: Identity,
+        now: Instant,
+    ) -> Result<RouteAction> {
+        client.agent.denied(request, Milliseconds::new(1), now)?;
+        self.allocating = None;
+        self.retired = Some((route, None));
+        Ok(RouteAction::Close(Some(encode(
+            RouteBody::Release(route),
+            None,
+        )?)))
     }
 
     fn assigned(
@@ -494,16 +512,10 @@ impl Routes {
         }) {
             // A placement change and an in-flight allocation can cross.
             // Release without touching the ticket or dialing the wrong peer.
-            client.agent.denied(request, Milliseconds::new(1), now)?;
-            self.allocating = None;
-            self.retired = Some((r, None));
             if let Some(plan) = self.placement.as_mut() {
                 plan.refresh(now);
             }
-            return Ok(RouteAction::Close(Some(encode(
-                RouteBody::Release(r),
-                None,
-            )?)));
+            return self.decline(client, request, r, now);
         }
         let pins = self
             .pins
@@ -514,7 +526,15 @@ impl Routes {
             || r.peer_id != pins.peer_id
             || route::standby_endpoint(&a.relay_url)? != SocketAddr::V4(pins.endpoint)
         {
-            return Err(Error::Mismatch);
+            // A scheduled node can be reprovisioned independently of the
+            // locally pinned profile. Refuse the grant without disturbing
+            // registration, measurements or owner revocation. Fixed-profile
+            // mode has no placement exchange and keeps its strict rejection.
+            let Some(plan) = self.placement.as_mut() else {
+                return Err(Error::Mismatch);
+            };
+            plan.profile_changed(&mut client.history, now);
+            return self.decline(client, request, r, now);
         }
         let ttl = clamp(sent, now, wall, a.expires_at, a.ttl_ms)?;
         let ticket = clamp(sent, now, wall, a.ticket_expires_at, a.ticket_ttl_ms)?;

@@ -15,6 +15,7 @@ pub(super) struct History {
     observed_ms: u64,
     // A missing response never means the placement problem was resolved.
     alert: bool,
+    profile_pending: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -29,6 +30,7 @@ pub(super) struct Reader {
     next: Instant,
     choice: Option<Choice>,
     alert: bool,
+    profile_pending: bool,
     failures: u8,
 }
 
@@ -39,12 +41,13 @@ impl Reader {
             next: now,
             choice: None,
             alert: history.alert,
+            profile_pending: history.profile_pending,
             failures: 0,
         }
     }
 
     pub fn alert(&self) -> bool {
-        self.alert
+        self.alert || self.profile_pending
     }
     pub fn target(&self, now: Instant) -> Option<RelayId> {
         self.choice
@@ -73,7 +76,26 @@ impl Reader {
     pub fn refresh(&mut self, now: Instant) {
         self.next = now;
     }
-    pub fn confirmed(&mut self, now: Instant) {
+    // Placement V1 identifies a logical node. Only a subsequent matching
+    // grant followed by the two-party standby proof can clear this warning.
+    pub fn profile_changed(&mut self, history: &mut History, now: Instant) {
+        self.profile_pending = true;
+        history.profile_pending = true;
+        self.choice = None;
+        self.retry(now);
+    }
+    fn retry(&mut self, now: Instant) {
+        let delay = crate::coordinator::retry::delay(
+            self.failures.saturating_add(4),
+            Duration::from_secs(5),
+        );
+        self.failures = self.failures.saturating_add(1);
+        self.next = now + delay;
+    }
+    pub fn confirmed(&mut self, history: &mut History, now: Instant) {
+        self.profile_pending = false;
+        history.profile_pending = false;
+        self.failures = 0;
         if self.choice.is_some_and(|c| c.confirming) {
             self.refresh(now);
         }
@@ -196,14 +218,11 @@ impl Reader {
         self.alert = alert;
         if let Some(at) = next {
             self.next = at;
-            self.failures = 0;
+            if !self.profile_pending {
+                self.failures = 0;
+            }
         } else {
-            let delay = crate::coordinator::retry::delay(
-                self.failures.saturating_add(4),
-                Duration::from_secs(5),
-            );
-            self.failures = self.failures.saturating_add(1);
-            self.next = now + delay;
+            self.retry(now);
         }
         Ok(true)
     }

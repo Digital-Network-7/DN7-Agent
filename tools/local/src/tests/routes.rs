@@ -11,6 +11,7 @@ use tokio_tungstenite::{
 };
 
 mod expiry;
+mod instance;
 
 const LIMIT: Duration = Duration::from_secs(10);
 

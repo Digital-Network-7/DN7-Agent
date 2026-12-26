@@ -1,5 +1,7 @@
 //! Schedule tests use independent Server UTC and Agent monotonic clocks.
 use super::*;
+#[path = "placement/instance.rs"]
+mod instance;
 use dn7_agent::protocol::Error;
 use dn7_policy::binding::{Binding as Placement, HANDOVER_LEAD, Node};
 use dn7_protocol::placement::v1 as plan;
