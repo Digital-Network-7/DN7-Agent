@@ -13,10 +13,7 @@ use rustls::{
     pki_types::{CertificateDer, PrivatePkcs8KeyDer, UnixTime},
     server::WebPkiClientVerifier,
 };
-use serde::{
-    Deserialize, Serialize,
-    de::{self, DeserializeOwned},
-};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs::File,
     io::{Read, Write},
@@ -88,36 +85,14 @@ impl Standby {
 #[serde(deny_unknown_fields)]
 struct Stored {
     installation_id: RequestId,
-    #[serde(deserialize_with = "binding_object")]
+    #[serde(deserialize_with = "dn7_protocol::strict::object")]
     binding: wire::Binding,
 }
 
 // Explicitly require maps. Serde otherwise also accepts positional arrays
 // for structs, including nested device bindings.
 fn object<T: DeserializeOwned>(raw: &[u8]) -> Result<T> {
-    if !raw.trim_ascii_start().starts_with(b"{") {
-        return Err(Error::Configuration);
-    }
-    serde_json::from_slice(raw).map_err(|_| Error::Configuration)
-}
-
-fn binding_object<'de, D: de::Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<wire::Binding, D::Error> {
-    struct BindingMap;
-    impl<'de> de::Visitor<'de> for BindingMap {
-        type Value = wire::Binding;
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("device binding object")
-        }
-        fn visit_map<M: de::MapAccess<'de>>(
-            self,
-            map: M,
-        ) -> std::result::Result<Self::Value, M::Error> {
-            wire::Binding::deserialize(de::value::MapAccessDeserializer::new(map))
-        }
-    }
-    d.deserialize_map(BindingMap)
+    dn7_protocol::strict::from_slice(raw).map_err(|_| Error::Configuration)
 }
 
 pub(super) struct Local {
@@ -412,5 +387,16 @@ impl Local {
 
     pub fn retire(&self) -> Result<()> {
         self.publish(RETIRED, b"revoked\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn duplicate_keys_in_nested_maps_cannot_be_silently_replaced() {
+        let raw = br#"{"items":[{"name":1,"\u006eame":2}]}"#;
+        assert!(object::<serde_json::Value>(raw).is_err());
+        assert!(object::<serde_json::Value>(br#"{"items":[{"name":1},{"name":2}]}"#).is_ok());
     }
 }

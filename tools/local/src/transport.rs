@@ -26,6 +26,13 @@ pub(super) enum Role {
     Control,
 }
 impl Role {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Enrollment => dn7_protocol::handshake::ENROLLMENT_PATH,
+            Self::Control => dn7_protocol::handshake::AGENT_PATH,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Enrollment => "enrollment",
@@ -102,7 +109,7 @@ impl Endpoint {
         };
         let valid = self.valid().intersect(validity::server(leaf.as_ref())?);
         let url = match &self.target {
-            Target::Server(role) => format!("wss://{}/agent/v1/{}", self.addr, role.name()),
+            Target::Server(role) => format!("wss://{}{}", self.addr, role.path()),
             Target::Standby { expected_leaf } => {
                 if leaf.as_ref() != expected_leaf {
                     return Err(Error::Tls);
