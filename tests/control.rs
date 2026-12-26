@@ -123,6 +123,34 @@ fn peer_accepts_monotone_reports_but_delayed_and_duplicate_receipts_do_not_refre
 }
 
 #[test]
+fn missing_observations_preserve_heartbeats_and_revocation_on_a_reporting_control() {
+    let t = Instant::now();
+    let mut client = client(t, true);
+    let (handle, control, mut peer) = register(&mut client, t);
+    for n in 1..=5 {
+        let elapsed = 5 * n * SEC;
+        let at = t + elapsed;
+        let bytes = client.heartbeat(handle, None, at).unwrap();
+        assert!(!std::str::from_utf8(&bytes).unwrap().contains("metrics"));
+        let msg = wire::decode(ControlRequest, &bytes).unwrap();
+        let Body::Heartbeat(ping) = &msg.body else {
+            panic!()
+        };
+        assert_eq!(ping.seq.get(), u64::from(n));
+        assert_eq!(ping.control, control);
+        assert_eq!(ping.metrics, None);
+        let reply = response(&msg, Body::Received(peer.accept(ping, elapsed).unwrap()));
+        assert_eq!(client.receive(handle, &reply, at), Ok(Event::Received));
+    }
+    let now = t + 26 * SEC;
+    assert_eq!(
+        client.receive(handle, &revoke(control), now),
+        Ok(Event::Revoked)
+    );
+    assert!(client.schedule(now).unwrap().halted);
+}
+
+#[test]
 fn old_connection_cannot_revoke_or_disconnect_a_newer_one() {
     let t = Instant::now();
     let mut client = client(t, true);

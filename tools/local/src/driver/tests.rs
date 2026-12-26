@@ -54,6 +54,30 @@ fn sample(at: Instant) -> Sample {
 }
 
 #[tokio::test]
+async fn a_missing_sample_never_bridges_a_gap_and_two_good_reads_restore_the_report() {
+    let now = Instant::now();
+    let mut observer = Some(Observer {
+        observation: Observation::Idle,
+        previous: Some(sample(now)),
+        task: None,
+    });
+    for n in 1..=3 {
+        let state = observer.as_mut().unwrap();
+        state.observation = Observation::Reading(Instant::now() + Duration::from_millis(500));
+        state.task = Some(tokio::spawn(async move {
+            (n > 1).then(|| sample(now + Duration::from_secs(n * 30)))
+        }));
+        observe(&mut observer).await;
+        let state = observer.as_mut().unwrap();
+        assert_eq!(state.previous.is_some(), n > 1);
+        assert_eq!(
+            state.take().map(|report| report.elapsed_ms.get()),
+            (n == 3).then_some(30_000)
+        );
+    }
+}
+
+#[tokio::test]
 async fn completed_read_survives_a_timer_wakeup_and_is_consumed_once() {
     let now = Instant::now();
     let mut observer = Some(Observer {

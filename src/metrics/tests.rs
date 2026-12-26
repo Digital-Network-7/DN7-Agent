@@ -33,6 +33,81 @@ fn snapshot(at: Instant, index: u32, rx: u64, tx: u64) -> Sample {
     host(at, [net.clone(), net], [Some(index); 2])
 }
 
+#[test]
+fn missing_cpu_counters_preserve_other_metrics_and_break_both_cpu_intervals() {
+    let now = Instant::now();
+    let read = |offset, cpu: &[u8]| {
+        let mut sample = Sample::from_host(
+            cpu,
+            b"MemTotal: 128 kB\nMemAvailable: 64 kB",
+            Filesystem::from_blocks(4096, 1000, 300, 270).unwrap(),
+            || Ok(counters("eth0", 10 + offset, 20 + offset)),
+            |_| Some(7),
+        )
+        .unwrap();
+        sample.at = now + Duration::from_secs(offset);
+        sample
+    };
+    let first = read(0, b"cpu 1 2 3 4 5 6 7 8");
+    let baseline = read(2, b"cpu 3 2 3 4 5 6 7 8");
+    let after = read(3, b"cpu 4 2 3 5 5 6 7 8");
+    for cpu in [b"".as_slice(), b"cpu 1 2", &[b'1'; 1025]] {
+        let failed = read(1, cpu);
+        for report in [
+            failed.since(&first).unwrap(),
+            baseline.since(&failed).unwrap(),
+        ] {
+            let wire = dn7_protocol::agent::v1::Metrics::try_from(report).unwrap();
+            assert_eq!(wire.cpu_busy_bp, None);
+            assert!(
+                serde_json::to_value(wire)
+                    .unwrap()
+                    .get("cpu_busy_bp")
+                    .is_none()
+            );
+            assert_eq!(wire.memory.available_bytes.get(), 64 * 1024);
+            assert_eq!(wire.root_filesystem.used_bytes.get(), 700 * 4096);
+            assert_eq!(wire.network.receive_bps.unwrap().get(), 8);
+            assert_eq!(wire.network.send_bps.unwrap().get(), 8);
+        }
+    }
+    assert_eq!(
+        after.since(&baseline).unwrap().cpu_busy_bp.unwrap().get(),
+        5000
+    );
+}
+
+#[test]
+fn unreadable_required_counters_cannot_be_replaced_with_zero() {
+    let root = Filesystem::from_blocks(4096, 1000, 300, 270).unwrap();
+    let cpu = b"cpu 1 2 3 4 5 6 7 8";
+    let mem = b"MemTotal: 128 kB\nMemAvailable: 64 kB";
+    for failure in 0..2 {
+        let mut reads = 0;
+        let result = Sample::from_host(
+            cpu,
+            mem,
+            root,
+            || {
+                reads += 1;
+                if reads == failure + 1 {
+                    Err(Error::Read)
+                } else {
+                    Ok(counters("eth0", 10, 20))
+                }
+            },
+            |_| Some(7),
+        );
+        assert_eq!(result.err(), Some(Error::Read));
+    }
+    let net = || Ok(counters("eth0", 0, 0));
+    assert_eq!(
+        Sample::from_host(cpu, b"", root, net, |_| Some(7)).err(),
+        Some(Error::Invalid)
+    );
+    assert_eq!(Filesystem::from_blocks(0, 0, 0, 0), Err(Error::Invalid));
+}
+
 fn no_rates(report: Report) {
     assert_eq!(report.network.receive_bps, None);
     assert_eq!(report.network.send_bps, None);
@@ -54,7 +129,7 @@ fn same_name_and_higher_counters_do_not_bridge_a_recreated_interface() {
     // are already higher.
     let first = snapshot(now, 7, 100, 200);
     let mut next = snapshot(now + Duration::from_secs(1), 9, 900, 1100);
-    next.cpu[0] += 1;
+    next.cpu.as_mut().unwrap()[0] += 1;
     let report = next.since(&first).unwrap();
     assert_eq!(report.network.received_bytes.get(), 900);
     assert_eq!(report.network.sent_bytes.get(), 1100);

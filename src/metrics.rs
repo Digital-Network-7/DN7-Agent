@@ -92,7 +92,7 @@ pub struct Network {
 pub struct Report {
     /// Elapsed whole milliseconds.
     pub elapsed_ms: Milliseconds,
-    /// Busy CPU time, where 10,000 means 100%. Omitted after counter resets or no ticks.
+    /// Busy CPU time, where 10,000 means 100%. Omitted on missing data, resets or no ticks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_busy_bp: Option<BasisPoints>,
     /// RAM available to applications.
@@ -118,7 +118,7 @@ enum InterfaceIdentity {
 /// A single sample remains private until a second sample supplies a time interval.
 pub struct Sample {
     at: Instant,
-    cpu: [u64; 8],
+    cpu: Option<[u64; 8]>,
     memory: Memory,
     root: Filesystem,
     interfaces: Interfaces,
@@ -126,7 +126,7 @@ pub struct Sample {
 }
 
 impl Sample {
-    /// Read one local snapshot. This never makes a network request.
+    /// Read one local snapshot. CPU counters are optional. This never makes a network request.
     #[cfg(target_os = "linux")]
     pub fn collect() -> Result<Self, Error> {
         use std::{fs::File, io::BufReader, os::unix::net::UnixDatagram};
@@ -135,7 +135,11 @@ impl Sample {
                 .map(BufReader::new)
                 .map_err(|_| Error::Read)
         };
-        let stat = procfs::read_cpu(read("/proc/stat")?)?;
+        // V1 can omit CPU usage. Restricted procfs mounts may hide /proc/stat
+        // while still exposing all required memory and network counters.
+        let stat = read("/proc/stat")
+            .and_then(procfs::read_cpu)
+            .unwrap_or_default();
         let meminfo = procfs::read_file(read("/proc/meminfo")?, procfs::MEMORY_LIMIT)?;
         let fs = rustix::fs::statvfs("/").map_err(|_| Error::Read)?;
         let root = Filesystem::from_blocks(fs.f_frsize, fs.f_blocks, fs.f_bfree, fs.f_bavail)?;
@@ -170,7 +174,13 @@ impl Sample {
         let before = procfs::network(&read_net()?)?;
         let indexes = procfs::indexes(&before, &mut lookup);
         let net = read_net()?;
-        let mut sample = Self::from_proc(Instant::now(), cpu_line, meminfo, &net, root)?;
+        let mut sample = Self::from_counters(
+            Instant::now(),
+            procfs::cpu(cpu_line).ok(),
+            meminfo,
+            &net,
+            root,
+        )?;
         sample.identity = indexes
             .filter(|first| {
                 before.keys().eq(sample.interfaces.keys())
@@ -186,12 +196,22 @@ impl Sample {
         Err(Error::Unsupported)
     }
 
-    /// Parse the first aggregate CPU line, whole meminfo and net/dev sources.
+    /// Strictly parse the supplied aggregate CPU line, whole meminfo and net/dev sources.
     /// These buffers contain names only. Use [Self::collect] for live interface checks.
     /// All source sizes are limited. Supply block counts from [Filesystem::from_blocks].
     pub fn from_proc(
         at: Instant,
         cpu_line: &[u8],
+        meminfo: &[u8],
+        net: &[u8],
+        root: Filesystem,
+    ) -> Result<Self, Error> {
+        Self::from_counters(at, Some(procfs::cpu(cpu_line)?), meminfo, net, root)
+    }
+
+    fn from_counters(
+        at: Instant,
+        cpu: Option<[u64; 8]>,
         meminfo: &[u8],
         net: &[u8],
         root: Filesystem,
@@ -207,7 +227,7 @@ impl Sample {
         }
         Ok(Self {
             at,
-            cpu: procfs::cpu(cpu_line)?,
+            cpu,
             memory: procfs::memory(meminfo)?,
             root,
             interfaces: procfs::network(net)?,
@@ -238,7 +258,11 @@ impl Sample {
         };
         Ok(Report {
             elapsed_ms: Milliseconds::new(ms),
-            cpu_busy_bp: cpu_busy(&self.cpu, &previous.cpu),
+            cpu_busy_bp: self
+                .cpu
+                .as_ref()
+                .zip(previous.cpu.as_ref())
+                .and_then(|(now, before)| cpu_busy(now, before)),
             memory: self.memory,
             root_filesystem: self.root,
             network: Network {
