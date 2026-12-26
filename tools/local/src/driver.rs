@@ -97,6 +97,10 @@ pub enum Notice {
     StandbyRefreshed,
     /// No current standby. Device registration may still be healthy.
     StandbyUnavailable,
+    /// A replacement is missing, unavailable or not locally approved.
+    PlacementWarning,
+    /// A complete usable placement was received after a warning.
+    PlacementRestored,
 }
 
 /// Run in the foreground until the owner cancels or Server refuses the device.
@@ -119,9 +123,14 @@ pub async fn run_with_options(
     let local = Local::open(path, Role::Control)?;
     let endpoint = Endpoint::new(Role::Control, local.identity(Role::Control)?);
     let standby = routes.then(|| local.standby()).transpose()?;
-    let valid = standby.as_ref().map_or(endpoint.valid(), |plan| {
-        endpoint.valid().intersect(plan.endpoint.valid())
-    });
+    // Scheduled standby profiles each have their own validity bounds.
+    // A retired endpoint cannot shorten a healthy registration.
+    let valid = standby
+        .as_ref()
+        .filter(|plan| !plan.placement)
+        .map_or(endpoint.valid(), |plan| {
+            endpoint.valid().intersect(plan.endpoint.valid())
+        });
     valid
         .during(monitor(
             &local,
@@ -286,10 +295,13 @@ async fn exchange(
                     observer = Some(Observer::start());
                 }
                 if let Some(plan) = config {
-                    let state = client
-                        .routes(attempt, plan.pins, now)
-                        .map_err(protocol_error)?;
-                    route = Some(standby::Runtime::new(state, &plan.endpoint));
+                    let state = if plan.placement {
+                        client.scheduled_routes(attempt, &plan.profiles(), now)
+                    } else {
+                        client.routes(attempt, plan.pins, now)
+                    }
+                    .map_err(protocol_error)?;
+                    route = Some(standby::Runtime::new(state, plan));
                 }
                 notify(Notice::Registered);
             }

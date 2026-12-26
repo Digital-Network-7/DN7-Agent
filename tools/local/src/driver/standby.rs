@@ -18,7 +18,8 @@ enum Link<'a> {
 
 pub(super) struct Runtime<'a> {
     pub state: Routes,
-    endpoint: &'a Endpoint,
+    config: &'a Standby,
+    warning: bool,
     link: Link<'a>,
 }
 
@@ -46,10 +47,11 @@ async fn open(endpoint: &Endpoint, permit: StandbyOpen) -> Result<(Socket, Vec<u
 }
 
 impl<'a> Runtime<'a> {
-    pub fn new(state: Routes, endpoint: &'a Endpoint) -> Self {
+    pub fn new(state: Routes, config: &'a Standby) -> Self {
         Self {
             state,
-            endpoint,
+            config,
+            warning: false,
             link: Link::Idle,
         }
     }
@@ -63,6 +65,15 @@ impl<'a> Runtime<'a> {
         client: &mut Client,
         notify: &mut impl FnMut(Notice),
     ) -> Result<()> {
+        let warning = self.state.placement_warning();
+        if self.warning != warning {
+            self.warning = warning;
+            notify(if warning {
+                Notice::PlacementWarning
+            } else {
+                Notice::PlacementRestored
+            });
+        }
         let message = match action {
             RouteAction::Idle => None,
             RouteAction::Control(bytes) => Some(bytes),
@@ -70,7 +81,12 @@ impl<'a> Runtime<'a> {
                 if !matches!(self.link, Link::Idle) {
                     return Err(Error::Protocol);
                 }
-                self.link = Link::Dialing(Box::pin(open(self.endpoint, permit)));
+                let endpoint = self
+                    .state
+                    .active_peer()
+                    .and_then(|p| self.config.lookup(p))
+                    .ok_or(Error::Protocol)?;
+                self.link = Link::Dialing(Box::pin(open(endpoint, permit)));
                 None
             }
             RouteAction::Ready => {
@@ -98,7 +114,7 @@ impl<'a> Runtime<'a> {
                 .status
                 .next_check
                 .ok_or(Error::Timeout)?;
-            let deadline = send_limit(now, until, self.state.deadline());
+            let deadline = send_limit(now, until, self.state.write_deadline());
             server.send(bytes, deadline).await?;
         }
         Ok(())
@@ -136,8 +152,9 @@ pub(super) async fn observe(
     match runtime.as_mut().map(|r| &mut r.link) {
         None | Some(Link::Idle) => pending().await,
         Some(Link::Dialing(future)) => future.await,
-        Some(Link::Accepted(socket)) => match socket.text(until).await {
-            Err(Error::Timeout) => pending().await,
+        Some(Link::Accepted(socket)) => match socket.text(until.min(socket.valid().deadline)).await
+        {
+            Err(Error::Timeout) if socket.valid().live() => pending().await,
             Err(error) => Err(error),
             Ok(_) => Err(Error::Protocol),
         },

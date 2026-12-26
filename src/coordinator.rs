@@ -6,7 +6,7 @@
 //! and supply only independently authenticated replies here.
 
 mod model;
-mod retry;
+pub(crate) mod retry;
 mod timers;
 pub use model::*;
 

@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 /// Exponential backoff with equal jitter. Server minimums take precedence,
 /// including a minimum longer than the local 30 second ceiling.
-pub(super) fn delay(failures: u8, server_wait: Duration) -> Duration {
+pub(crate) fn delay(failures: u8, server_wait: Duration) -> Duration {
     let bytes = Uuid::new_v4().into_bytes();
     let sample = u16::from_be_bytes([bytes[0], bytes[1]]);
     compute(failures, server_wait, sample)

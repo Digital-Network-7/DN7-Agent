@@ -14,6 +14,9 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "routes/placement.rs"]
+mod placement;
+
 fn id() -> RequestId {
     Uuid::new_v4().try_into().unwrap()
 }
@@ -26,7 +29,7 @@ fn wall(n: i64) -> UtcTimestamp {
 }
 fn assigned() -> wire::Assigned {
     let example = include_bytes!(
-        "../.deps/DN7-Core-route-v1/contracts/route/v1/fixtures/valid/agent-down.assigned.json"
+        "../.deps/DN7-Core-ecad31ce306e/contracts/route/v1/fixtures/valid/agent-down.assigned.json"
     );
     let Body::Assigned(a) = wire::decode(AgentDown, example).unwrap().body else {
         panic!()
@@ -164,7 +167,7 @@ impl Lab {
         };
         assert_eq!(payload.route, self.route);
         let example = include_bytes!(
-            "../.deps/DN7-Core-route-v1/contracts/route/v1/fixtures/valid/standby-down.accepted.json"
+            "../.deps/DN7-Core-ecad31ce306e/contracts/route/v1/fixtures/valid/standby-down.accepted.json"
         );
         let Body::Accepted(proof) = wire::decode(StandbyDown, example).unwrap().body else {
             panic!()
@@ -346,7 +349,7 @@ fn relay_proof_cannot_be_replayed_or_move_to_a_different_generation() {
     let permit = lab.open();
     let open = wire::decode(StandbyUp, &permit.bytes).unwrap();
     let example = include_bytes!(
-        "../.deps/DN7-Core-route-v1/contracts/route/v1/fixtures/valid/standby-down.accepted.json"
+        "../.deps/DN7-Core-ecad31ce306e/contracts/route/v1/fixtures/valid/standby-down.accepted.json"
     );
     for n in 0..3 {
         let Body::Accepted(mut proof) = wire::decode(StandbyDown, example).unwrap().body else {

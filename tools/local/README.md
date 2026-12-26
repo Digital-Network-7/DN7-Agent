@@ -42,6 +42,20 @@ To exercise this flow manually, add `--second --routes` to the provisioning comm
 
 The [route protocol](https://github.com/Digital-Network-7/DN7-Core/tree/da2a7755dfe41e9ff8b3ecaaab4f2d6018ce80e47526023ae3501bd47d46d83e/contracts/route/v1) binds each grant to the live installation, boot, control identities and Relay generation. The client rejects other endpoints, expired permits, stale replies and mismatched certificates. It checks each role's public key, label and credential period, enforces both monotonic and UTC deadlines and drops pending dials with the Server connection. A route failure requires a new allocation from Server. The standby socket cannot carry terminal traffic or choose an SSH target.
 
+## Scheduled placement
+
+Upgrade Server to [placement support](https://github.com/Digital-Network-7/DN7-Server/commit/13e9f55e4179590da8329356c87307b49198895c591edf3b9646c311b374266f) or later first. The historical lab above remains compatible. Use the current local binaries to exercise one scheduled device alongside a legacy one.
+
+```sh
+python3 -B tools/local/lab/routes.py --placement \
+  --server ../DN7-Server/target/debug/dn7-server \
+  --relay ../DN7-Relay/target/debug/dn7-relay
+```
+
+Set `"placement": true` in the Agent's private `routes.json` and retain `--routes`. Omit this field only for a legacy control authority. The Agent queries Server before dialing. A null plan keeps registration alive and retries with jitter. Unknown node IDs cannot supply endpoints. Replies must match the exact request, device and control generation within ten seconds. The process retains its highest accepted binding revision through reconnects. After a restart it obtains a new authenticated observation from Server's durable record.
+
+The optional `alternates` array lists other approved Relay UUIDs. Each maps to a private child directory named exactly after the UUID, containing its own `routes.json`, `standby-ca.der`, `standby.der`, `peer.der` and `peer.key`. Child profiles cannot nest more profiles. Use distinct keys, identities and loopback endpoints across profiles. The limit of 99 applies to provisioned Relay profiles, independently of device or network counts. Preprovisioning never selects a node or authorizes a session. The current test client handles standby proofs only.
+
 ## Manual integration
 
 Use a new path in a private temporary directory. The example below assumes the two repositories are siblings and the owner interface is served from `http://localhost:5173`. Run the Server and Agent commands in separate terminals with the same value of `LAB`.

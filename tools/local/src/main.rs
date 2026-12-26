@@ -77,6 +77,8 @@ async fn command() -> Result<(), Error> {
                 Notice::Retrying => eprintln!("Waiting to retry Server."),
                 Notice::StandbyReady => eprintln!("Standby ready."),
                 Notice::StandbyRefreshed => eprintln!("Standby lease refreshed."),
+                Notice::PlacementWarning => eprintln!("Standby replacement needs attention."),
+                Notice::PlacementRestored => eprintln!("Standby placement restored."),
                 Notice::StandbyUnavailable => eprintln!("Standby unavailable."),
             })
             .await

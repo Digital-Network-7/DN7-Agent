@@ -87,7 +87,8 @@ struct Active {
 pub struct Routes {
     attempt: local::Registration,
     online: Online,
-    pins: PinnedRelay,
+    pins: Vec<PinnedRelay>,
+    placement: Option<placement::Reader>,
     origin: Instant,
     allocating: Option<(local::Request, Instant)>,
     active: Option<Active>,
@@ -104,9 +105,41 @@ impl Client {
         pins: PinnedRelay,
         now: Instant,
     ) -> Result<Routes> {
+        self.route_owner(attempt, &[pins], false, now)
+    }
+
+    /// Require a fresh placement on each registration. Only locally approved
+    /// peers can be selected. Unknown nodes cannot supply a dial address.
+    pub fn scheduled_routes(
+        &mut self,
+        attempt: local::Registration,
+        pins: &[PinnedRelay],
+        now: Instant,
+    ) -> Result<Routes> {
+        self.route_owner(attempt, pins, true, now)
+    }
+
+    fn route_owner(
+        &mut self,
+        attempt: local::Registration,
+        pins: &[PinnedRelay],
+        scheduled: bool,
+        now: Instant,
+    ) -> Result<Routes> {
         let channel = self.current(attempt, now)?;
         let online = channel.online.ok_or(Error::State)?;
-        if channel.routed || *pins.endpoint.ip() != Ipv4Addr::LOCALHOST || pins.endpoint.port() == 0
+        if channel.routed
+            || !(1..=99).contains(&pins.len())
+            || pins.iter().enumerate().any(|(i, p)| {
+                *p.endpoint.ip() != Ipv4Addr::LOCALHOST
+                    || p.endpoint.port() == 0
+                    || pins[..i].iter().any(|previous| {
+                        previous.relay_id == p.relay_id
+                            || previous.instance_id == p.instance_id
+                            || previous.peer_id == p.peer_id
+                            || previous.endpoint == p.endpoint
+                    })
+            })
         {
             return Err(Error::State);
         }
@@ -114,7 +147,8 @@ impl Client {
         Ok(Routes {
             attempt,
             online,
-            pins,
+            pins: pins.to_vec(),
+            placement: scheduled.then(|| placement::Reader::new(now)),
             origin: now,
             allocating: None,
             active: None,
@@ -182,6 +216,46 @@ impl Routes {
     /// Additional exclusive deadline for a live or connecting standby. Always
     /// observe the earlier of this and the registered client's next check.
     pub fn deadline(&self) -> Option<Instant> {
+        self.route_deadline()
+            .into_iter()
+            .chain(self.placement.as_ref().map(placement::Reader::deadline))
+            .min()
+    }
+
+    /// An I/O deadline excludes soft wakeups such as a routine schedule
+    /// read. Mixing them can cancel a concurrent heartbeat or route release.
+    pub fn write_deadline(&self) -> Option<Instant> {
+        let lease = self.active.as_ref().map(|active| {
+            let until = self.origin + active.lease.expires();
+            match active.stage {
+                Stage::Opening { deadline, .. } => until.min(deadline),
+                _ => until,
+            }
+        });
+        lease
+            .into_iter()
+            .chain(
+                self.placement
+                    .as_ref()
+                    .and_then(placement::Reader::hard_stop),
+            )
+            .min()
+    }
+
+    /// Reprovision or supply a replacement before a retiring Relay goes away.
+    pub fn placement_warning(&self) -> bool {
+        self.placement
+            .as_ref()
+            .is_some_and(placement::Reader::alert)
+    }
+
+    /// Exact local profile selected by the verified assignment, while active.
+    pub fn active_peer(&self) -> Option<PinnedRelay> {
+        let relay = self.active.as_ref()?.lease.route().relay_id;
+        self.pins.iter().copied().find(|p| p.relay_id == relay)
+    }
+
+    fn route_deadline(&self) -> Option<Instant> {
         let active = self.active.as_ref()?;
         let until = self.origin + active.lease.expires();
         Some(match active.stage {
@@ -202,8 +276,10 @@ impl Routes {
         self.current(client, now)?;
         let status = client.schedule(now)?.status;
         let elapsed = self.elapsed(now)?;
+        let retired = self.placement.as_mut().is_some_and(|plan| plan.expire(now));
         if let Some(active) = &mut self.active {
-            if status.relay == local::Link::Unavailable
+            if retired
+                || status.relay == local::Link::Unavailable
                 || active.absolute.is_some_and(|at| wall >= at)
                 || matches!(active.stage,Stage::Opening {deadline,expires_at,..} if now>=deadline || wall>=expires_at)
                 || matches!(active.stage, Stage::Refreshing { request } if now >= request.deadline())
@@ -221,6 +297,13 @@ impl Routes {
                     Some(id),
                 )?));
             }
+        }
+        if let Some(plan) = self.placement.as_mut()
+            && let Some(bytes) = plan.poll(self.online.identity, now)?
+        {
+            return Ok(RouteAction::Control(bytes));
+        }
+        if self.active.is_some() {
             return Ok(RouteAction::Idle);
         }
         if self.allocating.is_some() {
@@ -229,7 +312,12 @@ impl Routes {
             }
             return Ok(RouteAction::Idle);
         }
-        if status.route_retry_at.is_some() {
+        if status.route_retry_at.is_some()
+            || self
+                .placement
+                .as_ref()
+                .is_some_and(|p| p.pending() || p.target(now).is_none())
+        {
             return Ok(RouteAction::Idle);
         }
         let request = client.agent.request_assignment(self.online.control, now)?;
@@ -250,6 +338,25 @@ impl Routes {
         wall: UtcTimestamp,
     ) -> Result<ControlEvent> {
         self.current(client, now)?;
+        if let Some(plan) = self.placement.as_mut()
+            && plan.receive(&mut client.history, &self.pins, raw, now)?
+        {
+            let target = plan.target(now);
+            if self
+                .active
+                .as_ref()
+                .is_some_and(|a| Some(a.lease.route().relay_id) != target)
+            {
+                return self
+                    .close(client, now, true, Duration::ZERO)
+                    .map(ControlEvent::Route);
+            }
+            return Ok(ControlEvent::Route(if target.is_some() {
+                RouteAction::Idle
+            } else {
+                RouteAction::Close(None)
+            }));
+        }
         match route::decode_control(Leg::AgentDown, raw)? {
             ControlFrame::Agent(message) => Ok(ControlEvent::Agent(client.apply(
                 self.attempt,
@@ -282,6 +389,9 @@ impl Routes {
             if self.active.as_ref().is_none_or(|a| a.lease.route() != key) {
                 return Err(Error::Mismatch);
             }
+            if let Some(plan) = self.placement.as_mut() {
+                plan.refresh(now);
+            }
             return self.close(client, now, false, Duration::ZERO);
         }
         let id = id.ok_or(Error::Mismatch)?;
@@ -297,6 +407,9 @@ impl Routes {
                         now,
                     )?;
                     self.allocating = None;
+                    if let Some(plan) = self.placement.as_mut() {
+                        plan.refresh(now);
+                    }
                     self.backoff(
                         client,
                         now,
@@ -326,7 +439,13 @@ impl Routes {
                 Duration::from_millis(wait.retry_after_ms.get().into()),
             );
         }
-        if active.absolute.is_some_and(|at| wall >= at) || active.lease.check(elapsed).is_err() {
+        if self
+            .placement
+            .as_ref()
+            .is_some_and(|p| p.target(now) != Some(active.lease.route().relay_id))
+            || active.absolute.is_some_and(|at| wall >= at)
+            || active.lease.check(elapsed).is_err()
+        {
             return self.close(client, now, true, Duration::ZERO);
         }
         match (&active.stage, frame.body) {
@@ -336,6 +455,9 @@ impl Routes {
                 client.agent.server_confirmed(active.local, now)?;
                 active.stage = Stage::Ready;
                 self.failures = 0;
+                if let Some(plan) = self.placement.as_mut() {
+                    plan.confirmed(now);
+                }
                 Ok(RouteAction::Ready)
             }
             (Stage::Refreshing { request }, RouteBody::Refreshed(reply)) => {
@@ -364,11 +486,33 @@ impl Routes {
         wall: UtcTimestamp,
     ) -> Result<RouteAction> {
         let r = a.route;
-        if r.control != self.online.identity
-            || r.relay_id != self.pins.relay_id
-            || r.instance_id != self.pins.instance_id
-            || r.peer_id != self.pins.peer_id
-            || route::standby_endpoint(&a.relay_url)? != SocketAddr::V4(self.pins.endpoint)
+        if r.control != self.online.identity {
+            return Err(Error::Mismatch);
+        }
+        if self.placement.as_ref().is_some_and(|p| {
+            p.target(now) != Some(r.relay_id) || p.pending() || p.deadline() <= now
+        }) {
+            // A placement change and an in-flight allocation can cross.
+            // Release without touching the ticket or dialing the wrong peer.
+            client.agent.denied(request, Milliseconds::new(1), now)?;
+            self.allocating = None;
+            self.retired = Some((r, None));
+            if let Some(plan) = self.placement.as_mut() {
+                plan.refresh(now);
+            }
+            return Ok(RouteAction::Close(Some(encode(
+                RouteBody::Release(r),
+                None,
+            )?)));
+        }
+        let pins = self
+            .pins
+            .iter()
+            .find(|p| p.relay_id == r.relay_id)
+            .ok_or(Error::Mismatch)?;
+        if r.instance_id != pins.instance_id
+            || r.peer_id != pins.peer_id
+            || route::standby_endpoint(&a.relay_url)? != SocketAddr::V4(pins.endpoint)
         {
             return Err(Error::Mismatch);
         }
@@ -387,7 +531,14 @@ impl Routes {
         // The only transition that issues a dial consumes the grant before I/O.
         let local = client.agent.begin_standby(now)?;
         let id = Uuid::new_v4().try_into()?;
-        let deadline = sent + Duration::from_millis(ticket.get().into());
+        let mut deadline = sent + Duration::from_millis(ticket.get().into());
+        if let Some(stop) = self
+            .placement
+            .as_ref()
+            .and_then(placement::Reader::hard_stop)
+        {
+            deadline = deadline.min(stop);
+        }
         let expires_at = a.ticket_expires_at;
         let bytes = encode(
             RouteBody::Open(route::Open {
@@ -441,7 +592,14 @@ impl Routes {
         if frame.request_id != Some(id) || proof.route != active.lease.route() {
             return Err(Error::Mismatch);
         }
-        if now >= deadline || wall >= expires_at || active.lease.check(elapsed).is_err() {
+        if now >= deadline
+            || wall >= expires_at
+            || active.lease.check(elapsed).is_err()
+            || self
+                .placement
+                .as_ref()
+                .is_some_and(|p| p.target(now) != Some(active.lease.route().relay_id))
+        {
             return self.close(client, now, true, Duration::ZERO);
         }
         client.agent.relay_confirmed(active.local, now)?;
@@ -477,6 +635,12 @@ impl Routes {
         let mut active = self.active.take().ok_or(Error::State)?;
         let key = active.lease.route();
         active.lease.stop();
+        if release
+            && let Some(plan) = self.placement.as_mut()
+            && plan.target(now) == Some(key.relay_id)
+        {
+            plan.refresh(now);
+        }
         let pending = match active.stage {
             Stage::Confirming { id } => Some(id),
             Stage::Refreshing { request } => Some(request.id().try_into()?),

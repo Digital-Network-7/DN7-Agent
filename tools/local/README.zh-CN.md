@@ -42,6 +42,20 @@ python3 -B tools/local/lab/routes.py \
 
 [待命路由协议](https://github.com/Digital-Network-7/DN7-Core/tree/da2a7755dfe41e9ff8b3ecaaab4f2d6018ce80e47526023ae3501bd47d46d83e/contracts/route/v1)将每次分配绑定到当前安装、启动、两端控制代次和 Relay 实例。客户端拒绝其他目标、过期许可、旧回复和不匹配的证书，检查各角色公钥、客户端标签和有效期，同时执行单调与 UTC 期限。Server 控制连接断开时，正在拨号的待命连接也会取消。待命失败必须重新请求 Server。待命连接不能携带终端数据或指定 SSH 目标。
 
+## 按计划待命
+
+先升级至[支持绑定查询的 Server](https://github.com/Digital-Network-7/DN7-Server/commit/13e9f55e4179590da8329356c87307b49198895c591edf3b9646c311b374266f) 或更新版本。上方的历史版本联调仍可用。下面的命令用当前本地程序测试新旧客户端共存。
+
+```sh
+python3 -B tools/local/lab/routes.py --placement \
+  --server ../DN7-Server/target/debug/dn7-server \
+  --relay ../DN7-Relay/target/debug/dn7-relay
+```
+
+在 Agent 私有的 `routes.json` 中添加 `"placement": true` 并保留 `--routes`。旧控制服务可省略该字段。Agent 必须先向 Server 查询，空计划会保留注册并错峰重试，未知的节点 ID 不能指定拨号地址。回复必须在 10 秒内到达，且请求、设备与控制连接代次完全匹配。当前进程在重连时保留已接受的最高版本，重启后重新向 Server 查询持久化的绑定。
+
+可选的 `alternates` 数组列出其他获准 Relay 的 UUID。每个 UUID 对应以其完整值命名的私有子目录，各自存放 `routes.json`、`standby-ca.der`、`standby.der`、`peer.der`、`peer.key`。子配置不能再嵌套。各节点使用独立的密钥、身份和回环地址。99 个配置的限制只针对 Relay 节点，与私网和设备数量无关。预置配置不能自行选点或授予会话权限。当前本地客户端只验证待命链路。
+
 ## 手动联调
 
 在私有临时目录内指定一个新路径。示例假设两个仓库位于同一父目录，持有人页面来源为 `http://localhost:5173`。分别使用两个终端运行 Server 和 Agent，确保 `LAB` 取值相同。

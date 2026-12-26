@@ -30,6 +30,9 @@ pub enum Error {
     /// Malformed or misdirected route frame.
     #[error(transparent)]
     Route(#[from] dn7_protocol::route::v1::Error),
+    /// Malformed or misdirected placement observation.
+    #[error(transparent)]
+    Placement(#[from] dn7_protocol::placement::v1::Error),
     /// Transition rejected by the device coordinator.
     #[error(transparent)]
     Coordinator(#[from] local::Rejection),

@@ -2,7 +2,11 @@
 use std::process::Command;
 
 fn main() {
-    for path in ["core.lock", "scripts/core.sh", ".deps/DN7-Core-route-v1"] {
+    for path in [
+        "core.lock",
+        "scripts/core.sh",
+        ".deps/DN7-Core-ecad31ce306e",
+    ] {
         println!("cargo:rerun-if-changed={path}");
     }
     let checked = Command::new("sh")

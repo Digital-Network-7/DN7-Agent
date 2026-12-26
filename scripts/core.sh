@@ -13,20 +13,21 @@ case "$*" in
     *) echo "usage: sh scripts/core.sh prepare|check" >&2; exit 2 ;;
 esac
 
-# The lock is data. Accept exactly these eight fields, with full SHA-256 IDs.
+# The lock is data. Accept only the pinned fields, with full SHA-256 IDs.
 repo=https://github.com/Digital-Network-7/DN7-Core.git
 tag=v0.1.0-rc.1
 ref=refs/tags/$tag
-core=.deps/DN7-Core-route-v1
+core=.deps/DN7-Core-ecad31ce306e
 [ -f core.lock ] && [ ! -L core.lock ] || fail "missing or invalid core.lock"
 base=$(sed -n 's/^commit=//p' core.lock)
 agent=$(sed -n 's/^agent_commit=//p' core.lock)
 commit=$(sed -n 's/^route_commit=//p' core.lock)
-case "$base$agent$commit" in
+policy=$(sed -n 's/^policy_commit=//p' core.lock)
+case "$base$agent$commit$policy" in
     *[!0-9a-f]*) fail "invalid commit in core.lock" ;;
 esac
-[ "${#base}" -eq 64 ] && [ "${#agent}" -eq 64 ] && [ "${#commit}" -eq 64 ] || fail "expected full SHA-256 commit in core.lock"
-printf 'repository=%s\ntag=%s\ncommit=%s\nprotocol=V1\nagent_commit=%s\nagent_protocol=V1\nroute_commit=%s\nroute_protocol=V1\n' "$repo" "$tag" "$base" "$agent" "$commit" |
+[ "${#base}" -eq 64 ] && [ "${#agent}" -eq 64 ] && [ "${#commit}" -eq 64 ] && [ "${#policy}" -eq 64 ] || fail "expected full SHA-256 commit in core.lock"
+printf 'repository=%s\ntag=%s\ncommit=%s\nprotocol=V1\nagent_commit=%s\nagent_protocol=V1\nroute_commit=%s\nroute_protocol=V1\npolicy_commit=%s\n' "$repo" "$tag" "$base" "$agent" "$commit" "$policy" |
     cmp -s - core.lock || fail "invalid core.lock (expected DN7-Core $tag, protocol V1)"
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
@@ -54,13 +55,26 @@ check_tag() {
         fail "Agent V1 contracts diverge from baseline"
     git -C "$1" cat-file -e "$commit:crates/dn7-protocol/src/route/v1/mod.rs" ||
         fail "missing route V1"
+    git -C "$1" merge-base --is-ancestor "$commit" "$policy" ||
+        fail "policy must descend from the verified transport revision"
+    git -C "$1" merge-base --is-ancestor "$policy" refs/remotes/origin/main ||
+        fail "policy revision is absent from fetched main history"
+    git -C "$1" cat-file -e "$policy:crates/dn7-policy/src/lib.rs" ||
+        fail "missing policy library"
+    git -C "$1" cat-file -e "$policy:crates/dn7-protocol/src/placement/v1.rs" ||
+        fail "missing placement protocol"
+    git -C "$1" diff --quiet --no-ext-diff "$commit" "$policy" -- \
+        crates/dn7-types crates/dn7-protocol/src/v1 crates/dn7-protocol/src/agent \
+        crates/dn7-protocol/src/transfer crates/dn7-protocol/src/route \
+        contracts/v1 contracts/agent contracts/transfer contracts/route ||
+        fail "transport definitions diverge from the verified baseline"
 }
 
 check_tree() (
     export GIT_ALLOW_PROTOCOL=''
     [ -d "$1" ] && [ -e "$1/.git" ] || fail "missing Core checkout, run sh scripts/core.sh prepare"
     check_tag "$1"
-    [ "$(git -C "$1" rev-parse --verify HEAD)" = "$commit" ] ||
+    [ "$(git -C "$1" rev-parse --verify HEAD)" = "$policy" ] ||
         fail "HEAD differs from the locked commit"
     changes=$(git -C "$1" -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all --ignored)
     [ -z "$changes" ] || fail "dirty Core checkout (including untracked or ignored files)"
@@ -84,12 +98,12 @@ if [ "$1" = prepare ]; then
         mkdir -p .deps
         work=$(mktemp -d .deps/.prepare.XXXXXXXX)
         trap 'rm -rf "$work"' EXIT
-        candidate=$work/DN7-Core-route-v1
+        candidate=$work/DN7-Core-ecad31ce306e
         git init --quiet --object-format=sha256 "$candidate"
         git -C "$candidate" remote add origin "$repo"
         git -C "$candidate" fetch --quiet --no-tags origin "$ref:$ref" refs/heads/main:refs/remotes/origin/main
         check_tag "$candidate"
-        git -C "$candidate" checkout --quiet --detach "$commit"
+        git -C "$candidate" checkout --quiet --detach "$policy"
         check_tree "$candidate"
         # Publish only a verified checkout. Never replace another process's work.
         mv -n "$candidate" .deps/
@@ -97,4 +111,4 @@ if [ "$1" = prepare ]; then
     fi
 fi
 check_tree "$core"
-printf 'Core %s terminal baseline, Agent V1 and route V1 verified at %s\n' "$tag" "$commit"
+printf 'Core %s terminal baseline, Agent V1 and route V1 and policy verified at %s\n' "$tag" "$policy"

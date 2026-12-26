@@ -462,3 +462,68 @@ fn no_positional_alias_or_remote_target_in_local_metadata() {
     fs::write(stored, serde_json::to_vec(&data).unwrap()).unwrap();
     assert!(matches!(local.binding(), Err(Error::Configuration)));
 }
+
+#[tokio::test]
+async fn scheduled_profiles_are_local_distinct_and_non_recursive() {
+    use std::os::unix::fs::{DirBuilderExt, symlink};
+    let f = Fixture::new_with_routes(true);
+    let other = Fixture::new_with_routes(true);
+    approved(&f).await;
+    let local = Local::open(&f.agent(), Role::Control).unwrap();
+    let main = f.agent().join("routes.json");
+    let mut cfg: serde_json::Value = serde_json::from_slice(&fs::read(&main).unwrap()).unwrap();
+    let mut second: serde_json::Value =
+        serde_json::from_slice(&fs::read(other.agent().join("routes.json")).unwrap()).unwrap();
+    let id = second["relay_id"].as_str().unwrap().to_owned();
+    let slot = f.agent().join(&id);
+    cfg["alternates"] = serde_json::json!([id]);
+    fs::write(&main, cfg.to_string()).unwrap();
+    assert!(local.standby().is_err());
+    cfg["placement"] = serde_json::json!(true);
+    fs::write(&main, cfg.to_string()).unwrap();
+    assert!(local.standby().is_err());
+    symlink(other.agent(), &slot).unwrap();
+    assert!(local.standby().is_err());
+    fs::remove_file(&slot).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&slot).unwrap();
+    for name in [
+        "routes.json",
+        "peer.der",
+        "peer.key",
+        "standby-ca.der",
+        "standby.der",
+    ] {
+        fs::copy(other.agent().join(name), slot.join(name)).unwrap();
+    }
+    // Endpoint collision despite independent certificates.
+    assert!(local.standby().is_err());
+    second["standby"] = serde_json::json!("127.0.0.1:17447");
+    fs::write(slot.join("routes.json"), second.to_string()).unwrap();
+    let loaded = local.standby().unwrap();
+    let peers = loaded.profiles();
+    assert_eq!(peers.len(), 2);
+    assert_eq!(peers[1].relay_id.to_string(), id);
+    assert!(loaded.lookup(peers[1]).is_some());
+    let mut changed = peers[1];
+    changed.peer_id = peers[0].peer_id;
+    assert!(loaded.lookup(changed).is_none());
+    for (field, value) in [
+        ("alternates", serde_json::json!([cfg["relay_id"]])),
+        ("placement", serde_json::json!(true)),
+        ("relay_id", cfg["relay_id"].clone()),
+        ("instance_id", cfg["instance_id"].clone()),
+        ("standby", serde_json::json!("192.0.2.1:17447")),
+        ("peer_id", cfg["peer_id"].clone()),
+    ] {
+        let mut invalid = second.clone();
+        invalid[field] = value;
+        fs::write(slot.join("routes.json"), invalid.to_string()).unwrap();
+        assert!(local.standby().is_err(), "{field}");
+    }
+    fs::write(slot.join("routes.json"), second.to_string()).unwrap();
+    fs::copy(f.agent().join("standby.der"), slot.join("standby.der")).unwrap();
+    assert!(local.standby().is_err());
+    cfg["alternates"] = serde_json::json!(["../agent"]);
+    fs::write(&main, cfg.to_string()).unwrap();
+    assert!(local.standby().is_err());
+}

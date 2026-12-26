@@ -1,4 +1,5 @@
 use super::*;
+mod placement;
 mod routes;
 use dn7_types::{Milliseconds, SequenceNumber};
 pub use routes::{ControlEvent, PinnedRelay, RouteAction, Routes, StandbyOpen};
@@ -51,6 +52,7 @@ pub struct Client {
     agent: local::Agent,
     channel: Option<Channel>,
     supports_metrics: bool,
+    history: placement::History,
     halted: bool,
 }
 
@@ -61,6 +63,7 @@ impl Client {
             agent: local::Agent::start(Some(binding), now),
             channel: None,
             supports_metrics,
+            history: placement::History::default(),
             halted: false,
         }
     }

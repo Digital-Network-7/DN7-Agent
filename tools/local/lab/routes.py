@@ -2,6 +2,7 @@
 
 import argparse
 import http.client
+import json
 from pathlib import Path
 import socket
 import subprocess
@@ -93,7 +94,7 @@ def offline(agent, directory):
     print("A retained binding with no Server made zero standby attempts.", flush=True)
 
 
-def exercise(server, relay, agent, issuer, work):
+def exercise(server, relay, agent, issuer, work, placement=False):
     for fixed in (18444, 18446, 17446, 19092):
         unused_port(fixed)
     port = unused_port()
@@ -102,6 +103,17 @@ def exercise(server, relay, agent, issuer, work):
         [issuer, material, "--second", "--routes"],
         check=True, stdout=subprocess.DEVNULL, timeout=10,
     )
+    if placement:
+        # One legacy device and one scheduled device share the same Relay.
+        # Only the scheduled device must signal the missing replacement.
+        for directory, key, value in (
+            ("agent2", "placement", True),
+            ("server-routes", "expires_at", int(time.time()) + 600),
+        ):
+            path = material / directory / "routes.json"
+            config = json.loads(path.read_text())
+            config[key] = value
+            path.write_text(json.dumps(config))
     state = work / "database"
     state.mkdir(mode=0o700)
     server_args = [
@@ -134,8 +146,13 @@ def exercise(server, relay, agent, issuer, work):
                     children, lambda: routed(a, first, True) and routed(b, second, True),
                     "both signed standby confirmations", 45,
                 )
-                for child in (device_a, device_b):
-                    notice(child, {"Standby ready."})
+                notice(device_a, {"Standby ready."})
+                expected = {"Standby ready."}
+                if placement:
+                    expected.add("Standby replacement needs attention.")
+                notice(device_b, expected)
+                if placement:
+                    print("Only the scheduled device signalled the retirement window.", flush=True)
                 ready_at = time.monotonic()
                 check(slots() == 2 and routes(outsider) == [], "two isolated standby slots")
                 print("Both live Server proofs match the two Relay slots.", flush=True)
@@ -177,11 +194,13 @@ def main():
     parser.add_argument("--relay", type=Path, required=True)
     parser.add_argument("--agent", type=Path, default=Path("target/debug/dn7-agent-local"))
     parser.add_argument("--issuer", type=Path, default=Path("target/debug/examples/provision"))
+    parser.add_argument("--placement", action="store_true",
+                        help="mix a placement-aware Agent with a legacy Agent")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="dn7-standby-") as work:
         exercise(
             args.server.resolve(), args.relay.resolve(),
-            args.agent.resolve(), args.issuer.resolve(), Path(work),
+            args.agent.resolve(), args.issuer.resolve(), Path(work), args.placement,
         )
 
 

@@ -51,6 +51,10 @@ struct RouteConfig {
     instance_id: InstanceId,
     peer_id: PeerId,
     standby: String,
+    #[serde(default)]
+    placement: bool,
+    #[serde(default)]
+    alternates: Vec<RelayId>,
 }
 
 pub(super) struct Identity {
@@ -61,6 +65,23 @@ pub(super) struct Identity {
 pub(super) struct Standby {
     pub pins: PinnedRelay,
     pub endpoint: Endpoint,
+    pub placement: bool,
+    others: Vec<(PinnedRelay, Endpoint)>,
+}
+
+impl Standby {
+    pub fn profiles(&self) -> Vec<PinnedRelay> {
+        std::iter::once(self.pins)
+            .chain(self.others.iter().map(|v| v.0))
+            .collect()
+    }
+
+    pub fn lookup(&self, peer: PinnedRelay) -> Option<&Endpoint> {
+        if self.pins == peer {
+            return Some(&self.endpoint);
+        }
+        self.others.iter().find(|v| v.0 == peer).map(|v| &v.1)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -151,25 +172,30 @@ fn exists(dir: &File, name: &str) -> Result<bool> {
     }
 }
 
+fn exclude_keys(dir: &File) -> Result<()> {
+    for forbidden in [
+        "server.key",
+        "agent.json",
+        "agent-ca.key",
+        "instance.key",
+        "standby.key",
+        "standby-ca.key",
+        "control-ca.key",
+    ] {
+        if exists(dir, forbidden)? {
+            return Err(Error::Configuration);
+        }
+    }
+    Ok(())
+}
+
 impl Local {
     pub fn open(path: &Path, role: Role) -> Result<Self> {
         let dir: File = fs::open(path, READ | OFlags::DIRECTORY, Mode::empty())
             .map_err(|_| Error::Configuration)?
             .into();
         owned(&dir, true)?;
-        for forbidden in [
-            "server.key",
-            "agent.json",
-            "agent-ca.key",
-            "instance.key",
-            "standby.key",
-            "standby-ca.key",
-            "control-ca.key",
-        ] {
-            if exists(&dir, forbidden)? {
-                return Err(Error::Configuration);
-            }
-        }
+        exclude_keys(&dir)?;
         let lock = open_file(&dir, "local.json")?;
         lock.try_lock().map_err(|_| Error::InUse)?;
         let config: Config = object(&bytes(&lock)?)?;
@@ -215,20 +241,75 @@ impl Local {
 
     pub fn standby(&self) -> Result<Standby> {
         let route: RouteConfig = object(&self.read("routes.json")?)?;
+        if route.alternates.len() > 98 || (!route.placement && !route.alternates.is_empty()) {
+            return Err(Error::Configuration);
+        }
+        let mut distinct = RoleSet::new(self.valid);
+        for name in ["agent-ca.der", "enrollment.der", "control.der"] {
+            distinct.distinct(&self.read(name)?)?;
+        }
+        let (pins, endpoint) = self.profile(&self.dir, &route, &mut distinct)?;
+        let mut others = Vec::with_capacity(route.alternates.len());
+        let mut approved = vec![pins];
+        for id in route.alternates {
+            // A canonical typed UUID is the only allowed path component.
+            // Keep the descriptor across all reads. Reject symlinks, borrowed
+            // signing material, recursive bundles and repeated role keys.
+            let dir: File = fs::openat(
+                &self.dir,
+                id.to_string(),
+                READ | OFlags::DIRECTORY,
+                Mode::empty(),
+            )
+            .map_err(|_| Error::Configuration)?
+            .into();
+            owned(&dir, true)?;
+            exclude_keys(&dir)?;
+            let alt: RouteConfig = object(&bytes(&open_file(&dir, "routes.json")?)?)?;
+            if alt.relay_id != id || !alt.alternates.is_empty() || alt.placement {
+                return Err(Error::Configuration);
+            }
+            let (other, endpoint) = self.profile(&dir, &alt, &mut distinct)?;
+            if approved.iter().any(|p| {
+                p.relay_id == other.relay_id
+                    || p.endpoint == other.endpoint
+                    || p.instance_id == other.instance_id
+                    || p.peer_id == other.peer_id
+            }) {
+                return Err(Error::Configuration);
+            }
+            approved.push(other);
+            others.push((other, endpoint));
+        }
+        Ok(Standby {
+            pins,
+            endpoint,
+            placement: route.placement,
+            others,
+        })
+    }
+
+    fn profile(
+        &self,
+        dir: &File,
+        route: &RouteConfig,
+        distinct: &mut RoleSet,
+    ) -> Result<(PinnedRelay, Endpoint)> {
+        let read = |name: &str| bytes(&open_file(dir, name)?);
         let addr: SocketAddrV4 = route.standby.parse().map_err(|_| Error::Configuration)?;
         if addr.to_string() != route.standby {
             return Err(Error::Configuration);
         }
-        let root = self.read("standby-ca.der")?;
-        let cert = self.read("peer.der")?;
-        let leaf = self.read("standby.der")?;
-        let key = Zeroizing::new(self.read("peer.key")?);
+        let root = read("standby-ca.der")?;
+        let cert = read("peer.der")?;
+        let leaf = read("standby.der")?;
+        let key = Zeroizing::new(read("peer.key")?);
         let mut roles = RoleSet::new(self.valid);
         roles.include(&root, Purpose::Root)?;
         roles.include(&cert, Purpose::Client(&format!("{}.peer", route.peer_id)))?;
         roles.include(&leaf, Purpose::Server)?;
-        for name in ["agent-ca.der", "enrollment.der", "control.der"] {
-            roles.distinct(&self.read(name)?)?;
+        for cert in [&root, &cert, &leaf] {
+            distinct.distinct(cert)?;
         }
         let identity = Self::tls(root, cert, key, roles.valid)?;
         let endpoint = Endpoint::standby(addr, identity, leaf)?;
@@ -238,7 +319,7 @@ impl Local {
             peer_id: route.peer_id,
             endpoint: addr,
         };
-        Ok(Standby { pins, endpoint })
+        Ok((pins, endpoint))
     }
 
     fn tls(

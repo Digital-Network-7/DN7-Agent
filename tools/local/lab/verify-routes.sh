@@ -36,7 +36,11 @@ prepare_source() (
     mkdir -p "$destination/.deps"
     git -C "$source_dir" archive --format=tar -o "$destination/source.tar" "$commit"
     tar -xf "$destination/source.tar" -C "$destination"
-    cp -R "$agent/.deps/DN7-Core-route-v1" "$destination/.deps/$core_name"
+    cp -R "$agent/.deps/DN7-Core-ecad31ce306e" "$destination/.deps/$core_name"
+    # Reproduce the historical Server and Relay pair from the immutable
+    # route baseline in this private copy. Never change the active checkout.
+    baseline=$(sed -n 's/^route_commit=//p' "$agent/core.lock")
+    git -C "$destination/.deps/$core_name" checkout --quiet --detach "$baseline"
     cd "$destination"
     sh scripts/core.sh check
 )
