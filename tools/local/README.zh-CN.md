@@ -56,6 +56,16 @@ python3 -B tools/local/lab/routes.py --placement \
 
 可选的 `alternates` 数组列出其他获准 Relay 的 UUID。每个 UUID 对应以其完整值命名的私有子目录，各自存放 `routes.json`、`standby-ca.der`、`standby.der`、`peer.der`、`peer.key`。子配置不能再嵌套。各节点使用独立的密钥、身份和回环地址。99 个配置的限制只针对 Relay 节点，与私网和设备数量无关。预置配置不能自行选点或授予会话权限。当前本地客户端只验证待命链路。
 
+### 双节点切换
+
+使用[支持多待命监听的 Server](https://github.com/Digital-Network-7/DN7-Server/commit/7a512bcddcf07c3b55a16dac2f98df97327f4188439c38fc6e139dd01f99311d) 和本地 Relay 的两个独立实例。[切换测试](lab/handover.py) 创建临时凭据并启动四个真实进程。原节点的退役时间设为约 48 小时零 20 秒后，依次核对旧连接、定时切换、双侧确认、原节点关停和设备重新注册。需独占本机回环端口 18444、18446–18447、17446–17447 和 19092–19093，避免与其他本地联调同时运行。
+
+```sh
+python3 -B tools/local/lab/handover.py \
+  --server ../DN7-Server/target/debug/dn7-server \
+  --relay ../DN7-Relay/target/debug/dn7-relay
+```
+
 ## 手动联调
 
 在私有临时目录内指定一个新路径。示例假设两个仓库位于同一父目录，持有人页面来源为 `http://localhost:5173`。分别使用两个终端运行 Server 和 Agent，确保 `LAB` 取值相同。

@@ -16,8 +16,8 @@ from e2e import (
 )
 
 
-def probe(path):
-    conn = http.client.HTTPConnection(LOOPBACK, 19092, timeout=2)
+def probe(path, port=19092):
+    conn = http.client.HTTPConnection(LOOPBACK, port, timeout=2)
     try:
         conn.request("GET", path)
         reply = conn.getresponse()
@@ -28,8 +28,8 @@ def probe(path):
         conn.close()
 
 
-def slots():
-    status, raw = probe("/metrics")
+def slots(port=19092):
+    status, raw = probe("/metrics", port)
     check(status == 200, "Relay metrics")
     values = dict(row.split() for row in raw.splitlines() if row.startswith("dn7_"))
     check(values["dn7_control_connected"] == "1", "Relay control lost")

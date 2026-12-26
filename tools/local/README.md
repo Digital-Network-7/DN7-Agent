@@ -56,6 +56,16 @@ Set `"placement": true` in the Agent's private `routes.json` and retain `--route
 
 The optional `alternates` array lists other approved Relay UUIDs. Each maps to a private child directory named exactly after the UUID, containing its own `routes.json`, `standby-ca.der`, `standby.der`, `peer.der` and `peer.key`. Child profiles cannot nest more profiles. Use distinct keys, identities and loopback endpoints across profiles. The limit of 99 applies to provisioned Relay profiles, independently of device or network counts. Preprovisioning never selects a node or authorizes a session. The current test client handles standby proofs only.
 
+### Two-Relay handover
+
+Use [Server with multiple standby listeners](https://github.com/Digital-Network-7/DN7-Server/commit/7a512bcddcf07c3b55a16dac2f98df97327f4188439c38fc6e139dd01f99311d) and two instances of the local Relay binary. The [handover exercise](lab/handover.py) creates disposable credentials and starts four real processes. It sets the first node's expiry to 48 hours plus approximately 20 seconds from startup. Checkpoints cover the old slot, scheduled switch, two-sided proof, former node shutdown and fresh device registration. The test needs unused loopback ports 18444, 18446–18447, 17446–17447 and 19092–19093. Run it separately from other local labs.
+
+```sh
+python3 -B tools/local/lab/handover.py \
+  --server ../DN7-Server/target/debug/dn7-server \
+  --relay ../DN7-Relay/target/debug/dn7-relay
+```
+
 ## Manual integration
 
 Use a new path in a private temporary directory. The example below assumes the two repositories are siblings and the owner interface is served from `http://localhost:5173`. Run the Server and Agent commands in separate terminals with the same value of `LAB`.
