@@ -18,14 +18,13 @@ cargo clippy --frozen -p dn7-agent --all-targets --target "$target" -- -D warnin
 cargo build --frozen --release --target "$target" -p dn7-agent --bin dn7-agent
 binary="${CARGO_TARGET_DIR:-target}/$target/release/dn7-agent"
 python3 -B scripts/test_linux_elf.py
+python3 -B scripts/test_linux_runtime.py
 python3 -B scripts/check_linux_elf.py "$target" "$binary"
 readelf --wide --file-header --program-headers --dynamic "$binary"
 checksum=$(sha256sum "$binary")
 
-# No helpers on PATH, no credentials or configuration in the environment.
-for command in --help --version version inspect; do
-    env -i PATH=/nonexistent "$binary" "$command" >/dev/null
-done
+# Run all four commands with only PATH=/nonexistent and a per-command deadline.
+python3 -B scripts/check_linux_runtime.py "$target" "$binary" "${checksum%% *}"
 cargo test --frozen --release --target "$target" -p dn7-agent
 printf '%s\n' "$checksum" | sha256sum --check -
 git diff --exit-code -- Cargo.lock core.lock
