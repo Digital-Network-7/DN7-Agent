@@ -43,10 +43,11 @@ async fn interrupted_pair_fails_but_stopping_run_succeeds() {
             offer(&mut socket, 60).await;
             let _ = socket.next().await;
         };
-        let pair = enroll(&local, &endpoint, "Fixture".into(), |_, _| {
+        // Keep the TLS state off the test thread's signal delivery stack.
+        let pair = Box::pin(enroll(&local, &endpoint, "Fixture".into(), |_, _| {
             kill_process(getpid(), signal).unwrap();
             Ok(())
-        });
+        }));
         let ((), status) = timeout(Duration::from_secs(5), async {
             tokio::join!(peer, foreground::execute(false, pair))
         })
