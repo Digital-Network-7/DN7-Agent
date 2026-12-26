@@ -118,6 +118,7 @@ enum InterfaceIdentity {
 /// A single sample remains private until a second sample supplies a time interval.
 pub struct Sample {
     at: Instant,
+    network_at: Instant,
     cpu: Option<[u64; 8]>,
     memory: Memory,
     root: Filesystem,
@@ -135,17 +136,18 @@ impl Sample {
                 .map(BufReader::new)
                 .map_err(|_| Error::Read)
         };
-        // V1 can omit CPU usage. Restricted procfs mounts may hide /proc/stat
-        // while still exposing all required memory and network counters.
-        let stat = read("/proc/stat")
-            .and_then(procfs::read_cpu)
-            .unwrap_or_default();
         let meminfo = procfs::read_file(read("/proc/meminfo")?, procfs::MEMORY_LIMIT)?;
         let fs = rustix::fs::statvfs("/").map_err(|_| Error::Read)?;
         let root = Filesystem::from_blocks(fs.f_frsize, fs.f_blocks, fs.f_bfree, fs.f_bavail)?;
         // SIOCGIFINDEX on an unbound local socket uses the same network
         // namespace as /proc/net/dev. No connection or packet is needed.
         let socket = UnixDatagram::unbound().ok();
+        // Read CPU last before timestamping it. A slow root filesystem must
+        // not shift the time attributed to an earlier CPU counter snapshot.
+        // V1 can omit CPU usage on restricted procfs mounts.
+        let stat = read("/proc/stat")
+            .and_then(procfs::read_cpu)
+            .unwrap_or_default();
         Self::from_host(
             &stat,
             &meminfo,
@@ -169,18 +171,15 @@ impl Sample {
         mut read_net: impl FnMut() -> Result<Vec<u8>, Error>,
         mut lookup: impl FnMut(&[u8]) -> Option<u32>,
     ) -> Result<Self, Error> {
+        let at = Instant::now();
         // Discover names first, then bracket the actual counter read with
         // index lookups. A replacement during the read invalidates the rates.
         let before = procfs::network(&read_net()?)?;
         let indexes = procfs::indexes(&before, &mut lookup);
         let net = read_net()?;
-        let mut sample = Self::from_counters(
-            Instant::now(),
-            procfs::cpu(cpu_line).ok(),
-            meminfo,
-            &net,
-            root,
-        )?;
+        let network_at = Instant::now();
+        let mut sample = Self::from_counters(at, procfs::cpu(cpu_line).ok(), meminfo, &net, root)?;
+        sample.network_at = network_at;
         sample.identity = indexes
             .filter(|first| {
                 before.keys().eq(sample.interfaces.keys())
@@ -227,6 +226,7 @@ impl Sample {
         }
         Ok(Self {
             at,
+            network_at: at,
             cpu,
             memory: procfs::memory(meminfo)?,
             root,
@@ -252,8 +252,10 @@ impl Sample {
             } else {
                 network_deltas(&self.interfaces, &previous.interfaces)
             };
+        let network_elapsed = self.network_at.checked_duration_since(previous.network_at);
         let rate = |n: u64| {
-            let bits_per_sec = (u128::from(n) * 8_000_000_000) / elapsed.as_nanos();
+            let bits_per_sec =
+                (u128::from(n) * 8_000_000_000).checked_div(network_elapsed?.as_nanos())?;
             u64::try_from(bits_per_sec).ok().map(BitsPerSecond::new)
         };
         Ok(Report {

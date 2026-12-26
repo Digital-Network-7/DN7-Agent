@@ -25,12 +25,54 @@ fn host(at: Instant, net: [Vec<u8>; 2], indexes: [Option<u32>; 2]) -> Sample {
     )
     .unwrap();
     sample.at = at;
+    sample.network_at = at;
     sample
 }
 
 fn snapshot(at: Instant, index: u32, rx: u64, tx: u64) -> Sample {
     let net = counters("eth0", rx, tx);
     host(at, [net.clone(), net], [Some(index); 2])
+}
+
+#[test]
+fn cpu_capture_time_does_not_include_slow_network_probes() {
+    let mut first_read = None;
+    let sample = Sample::from_host(
+        b"cpu 1 2 3 4 0 0 0 0",
+        b"MemTotal: 128 kB\nMemAvailable: 64 kB",
+        Filesystem::from_blocks(4096, 1000, 300, 270).unwrap(),
+        || {
+            if first_read.is_none() {
+                first_read = Some(Instant::now());
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Ok(counters("eth0", 2, 3))
+        },
+        |_| Some(7),
+    )
+    .unwrap();
+    assert!(sample.at <= first_read.unwrap());
+    assert!(sample.network_at > first_read.unwrap());
+}
+
+#[test]
+fn rates_and_cpu_elapsed_use_their_respective_counter_intervals() {
+    let at = Instant::now();
+    let first = snapshot(at, 7, 2, 3);
+    let mut second = snapshot(at + Duration::from_secs(2), 7, 5, 9);
+    second.cpu.as_mut().unwrap()[0] += 3;
+    second.network_at = at + Duration::from_secs(3);
+    let report = second.since(&first).unwrap();
+    assert_eq!(report.elapsed_ms.get(), 2_000);
+    assert_eq!(report.cpu_busy_bp.unwrap().get(), 10_000);
+    assert_eq!(report.network.receive_bps.unwrap().get(), 8);
+    assert_eq!(report.network.send_bps.unwrap().get(), 16);
+    for network_at in [at, at - Duration::from_millis(1)] {
+        second.network_at = network_at;
+        let report = second.since(&first).unwrap();
+        assert_eq!(report.elapsed_ms.get(), 2_000);
+        no_rates(report);
+    }
 }
 
 #[test]
@@ -46,6 +88,7 @@ fn missing_cpu_counters_preserve_other_metrics_and_break_both_cpu_intervals() {
         )
         .unwrap();
         sample.at = now + Duration::from_secs(offset);
+        sample.network_at = sample.at;
         sample
     };
     let first = read(0, b"cpu 1 2 3 4 5 6 7 8");
