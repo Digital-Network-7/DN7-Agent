@@ -362,3 +362,68 @@ fn midnight_only_wakes_the_driver_but_an_outstanding_read_has_a_hard_timeout() {
     let _ = query(&mut lab, 6);
     assert_eq!(lab.session.write_deadline(), Some(lab.start + ms(10_006)));
 }
+
+#[test]
+fn missed_retirement_never_allows_dial_and_only_a_fresh_plan_clears_the_warning() {
+    let next = other();
+    let (mut lab, req, mut binding) = start(&[pins(), next]);
+    binding.current.expires_at = Some(AFTERNOON);
+    let expired = state(req, Some(binding), AFTERNOON * 1000);
+    assert!(matches!(
+        lab.deliver(&expired, 2),
+        ControlEvent::Route(RouteAction::Close(None))
+    ));
+    assert!(lab.session.placement_warning());
+    assert!(matches!(lab.poll(3), RouteAction::Idle));
+    lab.client
+        .disconnected(lab.attempt, lab.start + ms(4))
+        .unwrap();
+    let now = lab.start + ms(2000);
+    let (attempt, control) = register(&mut lab.client, now);
+    lab.route.control = control;
+    lab.session = lab
+        .client
+        .scheduled_routes(attempt, &[pins(), next], now)
+        .unwrap();
+    let transient = query(&mut lab, 2000);
+    assert!(matches!(
+        lab.deliver(&state(transient, None, AFTERNOON * 1000 + 2000), 2001),
+        ControlEvent::Route(RouteAction::Close(None))
+    ));
+    assert!(lab.session.placement_warning());
+    assert!(lab.session.active_peer().is_none());
+    let fresh = query(&mut lab, 11000);
+    binding.successor = Some(Node {
+        relay: next.relay_id,
+        expires_at: None,
+    });
+    reject(
+        &mut lab,
+        &state(fresh, Some(binding), AFTERNOON * 1000 + 11000),
+        11001,
+    );
+    assert!(lab.session.placement_warning());
+    binding.revision += 1;
+    apply(&mut lab, fresh, binding, AFTERNOON * 1000 + 11000, 11002);
+    assert!(!lab.session.placement_warning());
+    assert!(lab.session.active_peer().is_none());
+    allocate(&mut lab, 11003);
+}
+
+#[test]
+fn no_assignment_is_quiet_but_an_expiry_crossed_in_transit_is_not() {
+    let (mut lab, req, mut binding) = start(&[pins()]);
+    assert!(matches!(
+        lab.deliver(&state(req, None, AFTERNOON * 1000), 1),
+        ControlEvent::Route(RouteAction::Close(None))
+    ));
+    assert!(!lab.session.placement_warning());
+    let next = query(&mut lab, 9000);
+    binding.current.expires_at = Some(AFTERNOON + 10);
+    assert!(matches!(
+        lab.deliver(&state(next, Some(binding), AFTERNOON * 1000 + 9999), 9002),
+        ControlEvent::Route(RouteAction::Close(None))
+    ));
+    assert!(lab.session.placement_warning());
+    assert!(lab.session.active_peer().is_none());
+}

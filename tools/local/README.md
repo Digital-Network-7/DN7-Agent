@@ -66,6 +66,8 @@ python3 -B tools/local/lab/handover.py \
   --relay ../DN7-Relay/target/debug/dn7-relay
 ```
 
+Run the same command with `--offline-retirement` to stop the device before the warning window, retire its old node while disconnected and bring the registered device back without a replacement. Its warning must survive an unavailable observation. The next approved node clears the placement warning, and readiness requires separate route proofs. No host clock is modified.
+
 ## Manual integration
 
 Use a new path in a private temporary directory. The example below assumes the two repositories are siblings and the owner interface is served from `http://localhost:5173`. Run the Server and Agent commands in separate terminals with the same value of `LAB`.

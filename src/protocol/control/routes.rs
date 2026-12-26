@@ -148,7 +148,7 @@ impl Client {
             attempt,
             online,
             pins: pins.to_vec(),
-            placement: scheduled.then(|| placement::Reader::new(now)),
+            placement: scheduled.then(|| placement::Reader::new(now, &self.history)),
             origin: now,
             allocating: None,
             active: None,

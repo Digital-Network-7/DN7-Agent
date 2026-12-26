@@ -66,6 +66,8 @@ python3 -B tools/local/lab/handover.py \
   --relay ../DN7-Relay/target/debug/dn7-relay
 ```
 
+在同一条命令后加上 `--offline-retirement`，可验证设备离线错过预警窗口、原节点退役且没有接替节点时的恢复。重新注册后应保持告警，临时空响应不能解除告警。获得获准的新计划后解除分配告警，路由仍须经过独立证明才能就绪。测试不修改系统时间。
+
 ## 手动联调
 
 在私有临时目录内指定一个新路径。示例假设两个仓库位于同一父目录，持有人页面来源为 `http://localhost:5173`。分别使用两个终端运行 Server 和 Agent，确保 `LAB` 取值相同。

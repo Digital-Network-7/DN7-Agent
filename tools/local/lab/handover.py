@@ -64,7 +64,50 @@ def provision(issuer, base):
     return primary, alternate, switch
 
 
-def run(server, relay, agent, issuer, base):
+def missed_window(args, run_agent, old_args, next_args, primary, port, agent):
+    with process(args) as authority:
+        wait_http(authority, port)
+        owner, outsider = Owner(port), Owner(port)
+        identity = pair(agent, primary / "agent", owner, outsider)
+        with process(old_args) as old:
+            wait_http(old, FIRST)
+            eventually((authority, old), lambda: probe("/readyz")[0] == 200, "initial node")
+            with process(run_agent, notices=True) as device:
+                notice(device, {"Registered.", "Standby ready."})
+                check(slots() == 1 and routed(owner, identity, True), "first standby")
+    # Move only the test node's configured retirement earlier. The device
+    # has no live connection or cached warning and never observes the lead.
+    update(primary / "server-routes", expires_at=int(time.time()) - 1)
+    with process(args) as authority:
+        wait_http(authority, port)
+        with process(run_agent, notices=True) as device:
+            for expected in ("Registered.", "Standby replacement needs attention.",
+                             "Standby unavailable."):
+                check(line(device.stderr, "retired device") == expected, "retirement notice order")
+            check(routed(owner, identity, False), "retired slot still usable")
+            verify_device(owner, identity, True)
+            print("Offline retirement raised a warning without granting a route.", flush=True)
+            with process(next_args) as successor:
+                wait_http(successor, SECOND)
+                children = (authority, device, successor)
+                eventually(children, lambda: probe("/readyz", SECOND)[0] == 200, "successor")
+                deadline = time.monotonic() + 40
+                for expected in ("Standby placement restored.", "Standby ready."):
+                    while True:
+                        event = line(device.stderr, "offline recovery", deadline - time.monotonic())
+                        if event == "Heartbeat acknowledged.":
+                            continue
+                        if expected == "Standby placement restored." and event == "Standby unavailable.":
+                            continue
+                        check(event == expected, "incorrect recovery sequence")
+                        break
+                eventually(children, lambda: slots(SECOND) == 1 and routed(owner, identity, True),
+                           "successor proofs")
+                verify_device(owner, identity, True)
+                print("A later successor restored the same device after both proofs.", flush=True)
+
+
+def run(server, relay, agent, issuer, base, offline=False):
     for fixed in (18444, 18446, 18447, 17446, 17447, FIRST, SECOND):
         unused_port(fixed)
     port = unused_port()
@@ -78,6 +121,8 @@ def run(server, relay, agent, issuer, base):
     old_args = [relay, "--local-routes", primary / "relay-routes"]
     next_args = [relay, "--local-routes", alternate / "relay-routes"]
     run_agent = [agent, "run", primary / "agent", "--routes"]
+    if offline:
+        return missed_window(args, run_agent, old_args, next_args, primary, port, agent)
     with process(args) as authority:
         wait_http(authority, port)
         owner, outsider = Owner(port), Owner(port)
@@ -137,10 +182,12 @@ def main():
     parser.add_argument("--relay", type=Path, required=True)
     parser.add_argument("--agent", type=Path, default=Path("target/debug/dn7-agent-local"))
     parser.add_argument("--issuer", type=Path, default=Path("target/debug/examples/provision"))
+    parser.add_argument("--offline-retirement", action="store_true",
+                        help="restart after a missed retirement window, then add an approved successor")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="dn7-handover-") as root:
         run(options.server.resolve(), options.relay.resolve(), options.agent.resolve(),
-            options.issuer.resolve(), Path(root))
+            options.issuer.resolve(), Path(root), options.offline_retirement)
 
 
 if __name__ == "__main__":

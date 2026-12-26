@@ -13,6 +13,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) struct History {
     latest: Option<Binding>,
     observed_ms: u64,
+    // A missing response never means the placement problem was resolved.
+    alert: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -31,12 +33,12 @@ pub(super) struct Reader {
 }
 
 impl Reader {
-    pub fn new(now: Instant) -> Self {
+    pub fn new(now: Instant, history: &History) -> Self {
         Self {
             query: None,
             next: now,
             choice: None,
-            alert: false,
+            alert: history.alert,
             failures: 0,
         }
     }
@@ -178,6 +180,9 @@ impl Reader {
                         .wake_at(observed)
                         .map_err(|_| Error::Mismatch)?
                         .and_then(|at| now.checked_add(offset(at)));
+                } else {
+                    // Expiry crossed while the snapshot was in transit.
+                    alert = true;
                 }
             } else {
                 alert = true;
@@ -185,6 +190,7 @@ impl Reader {
             history.latest = Some(binding);
         }
         history.observed_ms = state.observed_ms;
+        history.alert = alert;
         self.query = None;
         self.choice = choice;
         self.alert = alert;

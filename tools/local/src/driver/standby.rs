@@ -49,9 +49,9 @@ async fn open(endpoint: &Endpoint, permit: StandbyOpen) -> Result<(Socket, Vec<u
 impl<'a> Runtime<'a> {
     pub fn new(state: Routes, config: &'a Standby) -> Self {
         Self {
+            warning: state.placement_warning(),
             state,
             config,
-            warning: false,
             link: Link::Idle,
         }
     }
