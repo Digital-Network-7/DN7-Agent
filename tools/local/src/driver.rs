@@ -16,7 +16,7 @@ use std::{
 };
 use tokio::{
     task::JoinHandle,
-    time::{sleep_until, timeout},
+    time::{sleep_until, timeout_at},
 };
 
 mod standby;
@@ -263,9 +263,10 @@ async fn exchange(
                 continue;
             }
             _=sleep_until(due.into()),if !heartbeat_due && due<expires=>continue,
-            sample=observe(&mut observer),if heartbeat_due=>{
+            _=observe(&mut observer),if heartbeat_due=>{
                 let now=Instant::now();
                 if now>=expires {continue}
+                let sample = observer.as_mut().and_then(Observer::take);
                 let bytes=client.heartbeat(attempt,sample,now).map_err(protocol_error)?;
                 let control = client.write_deadline(now).map_err(protocol_error)?;
                 let route_limit = route.as_ref().and_then(|rt| rt.state.write_deadline());
@@ -325,7 +326,17 @@ async fn exchange(
     }
 }
 
+// The select can drop the waiter on a routine wakeup, a control reply or
+// standby traffic. Keep the read, its original budget and the completed result
+// with this heartbeat until it can be sent on the same control generation.
+enum Observation {
+    Idle,
+    Reading(Instant),
+    Ready(Option<Report>),
+}
+
 struct Observer {
+    observation: Observation,
     previous: Option<Sample>,
     task: Option<JoinHandle<Option<Sample>>>,
 }
@@ -333,28 +344,55 @@ struct Observer {
 impl Observer {
     fn start() -> Self {
         Self {
+            observation: Observation::Idle,
             previous: None,
             task: Some(tokio::task::spawn_blocking(|| Sample::collect().ok())),
         }
     }
-}
 
-async fn observe(state: &mut Option<Observer>) -> Option<Report> {
-    let state = state.as_mut()?;
-    // Never queue a new read behind a stalled one. A late observation can
-    // serve as a fresh baseline, never as the new end of a previous interval.
-    if let Some(task) = state.task.as_ref() {
-        if !task.is_finished() {
+    async fn read(&mut self) -> Option<Report> {
+        let until = match self.observation {
+            Observation::Ready(report) => return report,
+            Observation::Reading(until) => until,
+            Observation::Idle => {
+                // An unfinished baseline or late read never queues another.
+                if let Some(task) = self.task.as_mut() {
+                    if !task.is_finished() {
+                        return None;
+                    }
+                    self.previous = task.await.ok().flatten();
+                }
+                let until = Instant::now() + Duration::from_millis(500);
+                self.task = Some(tokio::task::spawn_blocking(|| Sample::collect().ok()));
+                self.observation = Observation::Reading(until);
+                until
+            }
+        };
+        let result = timeout_at(until.into(), self.task.as_mut()?).await.ok()?;
+        self.task = None;
+        let previous = std::mem::replace(&mut self.previous, result.ok().flatten());
+        // A ready task can win timeout_at even after its deadline. Keep that
+        // sample only as a baseline, never as the end of this interval.
+        if Instant::now() >= until {
             return None;
         }
-        state.previous = state.task.take()?.await.ok().flatten();
+        self.previous.as_ref()?.since(previous.as_ref()?).ok()
     }
-    state.task = Some(tokio::task::spawn_blocking(|| Sample::collect().ok()));
-    let result = timeout(Duration::from_millis(500), state.task.as_mut()?)
-        .await
-        .ok()?;
-    state.task = None;
-    let sample = result.ok().flatten();
-    let previous = std::mem::replace(&mut state.previous, sample);
-    state.previous.as_ref()?.since(previous.as_ref()?).ok()
+
+    fn take(&mut self) -> Option<Report> {
+        let Observation::Ready(report) = self.observation else {
+            return None;
+        };
+        self.observation = Observation::Idle;
+        report
+    }
 }
+
+async fn observe(state: &mut Option<Observer>) {
+    if let Some(state) = state {
+        state.observation = Observation::Ready(state.read().await);
+    }
+}
+
+#[cfg(test)]
+mod tests;
