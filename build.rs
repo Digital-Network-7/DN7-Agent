@@ -24,6 +24,7 @@ fn main() {
         "Unexpected Core checkout path"
     );
     for path in [
+        "BUILD",
         "core.lock",
         "Cargo.toml",
         "tools/local/Cargo.toml",
@@ -33,4 +34,15 @@ fn main() {
         println!("cargo:rerun-if-changed={path}");
     }
     println!("cargo:rustc-env=DN7_VERIFIED_CORE={core}");
+
+    // One canonical decimal line. Never silently substitute a development
+    // number for an absent, ambiguous or overflowing build identifier.
+    let raw = std::fs::read_to_string("BUILD").expect("read BUILD");
+    let build: u64 = raw.trim_end().parse().expect("unsigned build number");
+    assert_eq!(
+        raw,
+        format!("{build}\n"),
+        "expected one decimal line in BUILD"
+    );
+    println!("cargo:rustc-env=DN7_AGENT_BUILD={build}");
 }

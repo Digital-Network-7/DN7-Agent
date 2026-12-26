@@ -7,7 +7,11 @@ use std::{
     time::Duration,
 };
 
-const HELP: &str = "Usage: dn7-agent inspect | --version | --help\n  inspect    Read local Linux host counters for one second and print JSON.";
+const VERSION: &str = concat!("dn7-agent ", env!("CARGO_PKG_VERSION"));
+const HELP: &str = "Usage: dn7-agent inspect | version | --version | --help
+  inspect    Read local Linux host counters for one second and print JSON.
+  version    Show the software version and build number.
+  --version  Show the software version.";
 
 fn inspect() -> Result<Vec<u8>, Error> {
     let previous = Sample::collect()?;
@@ -23,9 +27,10 @@ fn run() -> Result<Vec<u8>, ExitCode> {
     let command = cmd.as_deref().and_then(|arg| arg.to_str());
     match (command, args.next()) {
         (Some("--help" | "-h"), None) => Ok(HELP.as_bytes().to_vec()),
-        (Some("--version"), None) => Ok(concat!("dn7-agent ", env!("CARGO_PKG_VERSION"))
-            .as_bytes()
-            .to_vec()),
+        (Some("--version"), None) => Ok(VERSION.as_bytes().to_vec()),
+        (Some("version"), None) => {
+            Ok(format!("{VERSION} (build {})", env!("DN7_AGENT_BUILD")).into_bytes())
+        }
         (Some("inspect"), None) => inspect().map_err(|err| {
             eprintln!("DN7 Agent could not sample the host. {err}");
             ExitCode::FAILURE

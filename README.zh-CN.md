@@ -54,6 +54,8 @@ cargo run --frozen --release -- inspect
 
 ## 构建和测试
 
+`dn7-agent --help` 和 `-h` 列出诊断命令。`--version` 保持原输出。两个包和 Agent V1 注册共用 [Cargo.toml](Cargo.toml) 的 `workspace.package.version`。`dn7-agent version` 另显示 [BUILD](BUILD) 中的独立构建号。零表示开发构建，正数预留给今后单调递增的发布构建。构建号本身不代表已获准分发或安装。
+
 需要支持 SHA-256 仓库的 Git 和 [rustup](https://rustup.rs/)。[rust-toolchain.toml](rust-toolchain.toml) 固定开发工具链，最低支持 Rust 1.96.0。
 
 首次在仓库根目录联网执行以下命令。[Core 锁文件](core.lock)固定原终端标注标签、Agent V1、待命路由 V1 与绑定计划 V1 的精确提交。`.deps/DN7-Core-2dbc524961e1` 使用独立检出，保留原有目录。[构建脚本](build.rs)在本地核验提交历史、终端和 Agent 契约未变以及工作树干净。

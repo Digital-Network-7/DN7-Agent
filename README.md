@@ -54,6 +54,8 @@ The [fixture suite](tests/metrics.rs) covers resets, clock boundaries, input siz
 
 ## Build and test
 
+`dn7-agent --help` and `-h` list the diagnostic commands. `--version` keeps its original output. The version for both packages and the Agent V1 registration comes from `workspace.package.version` in [Cargo.toml](Cargo.toml). `dn7-agent version` also prints the independent build number from [BUILD](BUILD). Zero denotes development. Reserve increasing positive numbers for published builds. A number alone does not authorize distribution or installation.
+
 Use Git with SHA-256 repository support and [rustup](https://rustup.rs/). The development toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml). Rust 1.96.0 is the minimum supported version.
 
 Run these commands once from the repository root with network access. The [Core lock](core.lock) pins the original annotated terminal tag and the Agent, route and placement V1 revisions. A separate checkout under `.deps/DN7-Core-2dbc524961e1` preserves earlier checkouts. The [build script](build.rs) verifies their ancestry, unchanged terminal and Agent contracts and a clean tree.

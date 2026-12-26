@@ -1,6 +1,6 @@
 [package]
 name = "dn7-agent-local"
-version = "0.1.0"
+version.workspace = true
 description = "Foreground DN7 Agent control client for isolated loopback integration"
 edition = "2024"
 rust-version = "1.96"

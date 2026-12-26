@@ -1,6 +1,6 @@
 [package]
 name = "dn7-agent"
-version = "0.1.0"
+version.workspace = true
 description = "Linux device agent for DN7"
 repository = "https://github.com/Digital-Network-7/DN7-Agent"
 edition = "2024"
@@ -12,6 +12,9 @@ members = ["tools/local"]
 default-members = ["."]
 exclude = [".deps/DN7-Core-2dbc524961e1"]
 resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
 
 [lints.rust]
 unsafe_code = "forbid"
