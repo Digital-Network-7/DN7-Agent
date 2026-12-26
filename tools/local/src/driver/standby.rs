@@ -146,12 +146,13 @@ pub(super) async fn observe(
     match runtime.as_mut().map(|r| &mut r.link) {
         None | Some(Link::Idle) => pending().await,
         Some(Link::Dialing(future)) => future.await,
-        Some(Link::Accepted(socket)) => match socket.text(until.min(socket.valid().deadline)).await
-        {
-            Err(Error::Timeout) if socket.valid().live() => pending().await,
-            Err(error) => Err(error),
-            Ok(_) => Err(Error::Protocol),
-        },
+        Some(Link::Accepted(socket)) => {
+            match socket.text(until.min(socket.valid().deadline())).await {
+                Err(Error::Timeout) if socket.valid().live() => pending().await,
+                Err(error) => Err(error),
+                Ok(_) => Err(Error::Protocol),
+            }
+        }
     }
 }
 

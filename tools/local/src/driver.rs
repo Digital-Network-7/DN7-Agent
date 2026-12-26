@@ -69,7 +69,7 @@ pub(super) async fn enroll(
         .map_err(protocol_error)?;
     display(&device_name, owner.details())?;
     let reply = socket
-        .text(owner.deadline().min(socket.valid().deadline))
+        .text(owner.deadline().min(socket.valid().deadline()))
         .await?;
     if !socket.valid().live() {
         return Err(Error::Timeout);
